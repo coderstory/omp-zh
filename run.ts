@@ -18,6 +18,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { applyTargetPatches } from "./scripts/patch-target";
 
 const ASSET_ROOT = import.meta.dir;
 const TARGET = path.join(ASSET_ROOT, "target");
@@ -132,6 +133,7 @@ async function prepare(args: string[]): Promise<void> {
 			console.error(new TextDecoder().decode(reset.stderr));
 			fail("git reset --hard FETCH_HEAD 失败");
 		}
+		applyTargetPatches();
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
 		return;
 	}
@@ -160,6 +162,7 @@ async function prepare(args: string[]): Promise<void> {
 		console.error(new TextDecoder().decode(clone.stderr));
 		fail(`git clone 失败（请确认代理 ${proxy} 可用、可访问 ${url}）`);
 	}
+	applyTargetPatches();
 	log(`源码就绪：${TARGET}`);
 }
 
@@ -263,6 +266,7 @@ function usage(): void {
   bun run.ts apply [--scope ...] [--no-fmt]                                应用词典到 target 源码与测试断言
   bun run.ts verify [--strict] [--base <ref>] [--scope ...]                残留扫描 + 占位符守恒
   bun run.ts auto [--strict] [--no-build] [--no-fmt] [--desktop]           全自动：同步源码 → extract → translate → apply → verify → test → build
+  bun run.ts patch                                                          给 target 打设置分组中文显示补丁（幂等）
   bun run.ts all                                                           extract → apply → verify
   bun run.ts test                                                          流水线单测
   bun run.ts build [--desktop]                                             构建 exe → zh-cn/dist/omp-zh.exe
@@ -274,6 +278,10 @@ async function main(): Promise<void> {
 	switch (cmd) {
 		case "prepare":
 			await prepare(rest);
+			return;
+		case "patch":
+			ensureTarget();
+			applyTargetPatches();
 			return;
 		case "extract":
 		case "translate":

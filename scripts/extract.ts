@@ -19,8 +19,19 @@ export const ROOT = SOURCE_ROOT;
 /** CJK 统一判定（汉字/中文标点/全角符号）：提取、比较联动与残留扫描共用。 */
 export const CJK_RE = /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/;
 
+/** 命令行帮助的分节标题（全大写显示文案，不是枚举功能 token）。 */
+const UPPERCASE_DISPLAY_HEADINGS: Record<string, true> = {
+	USAGE: true,
+	ARGUMENTS: true,
+	COMMANDS: true,
+	FLAGS: true,
+	EXAMPLES: true,
+	OPTIONS: true,
+};
+
 /** 功能 token（auto/failed/global 小写或 PASS/FAIL 全大写枚举）：只在显式显示位置翻译。 */
 export function isFunctionalToken(s: string): boolean {
+	if (UPPERCASE_DISPLAY_HEADINGS[s] === true) return false;
 	return /^[a-z][a-z0-9_-]*$/.test(s) || /^[A-Z][A-Z0-9_]*$/.test(s);
 }
 
