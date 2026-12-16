@@ -1,0 +1,9 @@
+# 目标上游源码（通过 run.bat / run.ts prepare 克隆到 target）
+target/
+
+# 构建产物
+dist/
+node_modules/
+
+# 流水线生成快照
+artifacts/
