@@ -1,0 +1,21 @@
+{
+	"name": "omp-zh",
+	"private": true,
+	"type": "module",
+	"description": "oh-my-pi 源码级汉化流水线（词典 + AST 应用 + 校验 + 总入口）",
+	"scripts": {
+		"prepare": "bun run.ts prepare",
+		"extract": "bun run.ts extract",
+		"translate": "bun run.ts translate",
+		"apply": "bun run.ts apply",
+		"verify": "bun run.ts verify",
+		"all": "bun run.ts all",
+		"auto": "bun run.ts auto",
+		"test": "bun test test/pipeline.test.ts",
+		"status": "bun run.ts status"
+	},
+	"devDependencies": {
+		"@babel/parser": "^8.1.3",
+		"oxfmt": "^0.80.0"
+	}
+}

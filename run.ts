@@ -90,14 +90,15 @@ async function prepare(args: string[]): Promise<void> {
 	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
 	const force = args.includes("--force");
 	const depth = argValue(args, "--depth") ?? "1";
-	const proxy =
-		argValue(args, "--proxy") ?? process.env.OMP_PROXY ?? process.env.HTTPS_PROXY ?? DEFAULT_PROXY;
+	const rawProxy =
+		argValue(args, "--proxy") ??
+		process.env.OMP_PROXY ??
+		process.env.HTTPS_PROXY ??
+		(process.env.CI ? "" : DEFAULT_PROXY);
+	const proxy = rawProxy === "none" ? "" : rawProxy;
 	const url = `https://github.com/${repo}.git`;
 	const gitProxy = [
-		"-c",
-		`http.proxy=${proxy}`,
-		"-c",
-		`https.proxy=${proxy}`,
+		...(proxy ? ["-c", `http.proxy=${proxy}`, "-c", `https.proxy=${proxy}`] : []),
 		"-c",
 		"http.version=HTTP/1.1",
 		"-c",
@@ -108,14 +109,12 @@ async function prepare(args: string[]): Promise<void> {
 	const env: Record<string, string> = {
 		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
 		GIT_TERMINAL_PROMPT: "0",
-		HTTP_PROXY: proxy,
-		HTTPS_PROXY: proxy,
-		ALL_PROXY: proxy,
+		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
 	};
 	const hasGit = fs.existsSync(path.join(TARGET, ".git"));
 	const validGit =
 		hasGit && (await run(["git", "-C", TARGET, "rev-parse", "--verify", "HEAD"], { cwd: ASSET_ROOT })).code === 0;
-	log(`同步源码：${repo}@${ref} → ${TARGET}（代理 ${proxy}）`);
+	log(`同步源码：${repo}@${ref} → ${TARGET}（${proxy ? `代理 ${proxy}` : "直连"}）`);
 	if (validGit && !force) {
 		const fetch = await run(
 			["git", "-C", TARGET, ...gitProxy, "fetch", "--depth", depth, "--no-tags", "origin", ref],
