@@ -126,9 +126,10 @@ function isFunctionalLiteral(node: t.Node, parent: t.Node | undefined, value: st
 			if (DISPLAY_PROP_KEYS[key] === true) return false;
 		}
 	}
-	// 比较两侧/数组元素常是枚举、协议值、错误匹配串，连带翻译风险高，一律不动
+	// 比较两侧常是枚举、协议值、错误匹配串，连带翻译风险高，一律不动。
+	// 数组元素不再一刀切排除：显示用标题/选项常放数组里，由 isFunctionalToken/looksLikeProse
+	// 和词典闸门过滤技术串（功能 token、路径、键名等不会命中词典）。
 	if (parent?.type === "BinaryExpression" && ["===", "!==", "==", "!="].includes(parent.operator)) return true;
-	if (parent?.type === "ArrayExpression" && parent.elements.includes(node as t.Expression)) return true;
 	if (parent?.type === "CallExpression" && parent.arguments.includes(node as t.Expression)) {
 		const callee = parent.callee;
 		if (

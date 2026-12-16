@@ -1,0 +1,87 @@
+[
+	{
+		"file": "packages/coding-agent/src/slash-commands/builtin-modes.ts",
+		"rules": [
+			{
+				"from": "return model ? `Model: ${model.provider}/${model.id}` : \"Model: none selected\";",
+				"to": "return model ? `模型：${model.provider}/${model.id}` : \"未选择模型\";"
+			},
+			{
+				"from": "return `${label}: unavailable for ${session.model.id}`;",
+				"to": "return `${label}：不可用于 ${session.model.id}`;"
+			},
+			{
+				"from": "return `${label}: ${speedTierEnabled(session, name === \"ultrafast\") ? \"on\" : \"off\"}`;",
+				"to": "return `${label}：${speedTierEnabled(session, name === \"ultrafast\") ? \"开启\" : \"关闭\"}`;"
+			},
+			{
+				"from": "`Usage: /${name} [on|off]\\nCheck status with /session info.`",
+				"to": "`用法：/${name} [on|off]\\n用 /session info 查看状态。`"
+			},
+			{
+				"from": "let error = `${tier} is unavailable for ${model?.id ?? \"the current model\"}.`;",
+				"to": "let error = `${tier} 不可用于 ${model?.id ?? \"当前模型\"}。`;"
+			},
+			{
+				"from": "error += session.isFastModeActive() ? \" Fast is already on.\" : \" Use /fast on.\";",
+				"to": "error += session.isFastModeActive() ? \" Fast 已开启。\" : \" 请使用 /fast on。\";"
+			},
+			{
+				"from": "return { result: `Ultrafast is unavailable on ${model.id}; fell back to Fast.` };",
+				"to": "return { result: `Ultrafast 在 ${model.id} 上不可用；已回退到 Fast。` };"
+			},
+			{
+				"from": "return `${tier} mode ${enable ? \"enabled\" : \"disabled\"}.`;",
+				"to": "return `${tier} 模式已${enable ? \"启用\" : \"禁用\"}。`;"
+			},
+			{
+				"from": "`Skill listing: ${cfgSkillful.get(runtime.ctx.viewSession.settings) ? \"on\" : \"off\"}`",
+				"to": "`技能列表：${cfgSkillful.get(runtime.ctx.viewSession.settings) ? \"开启\" : \"关闭\"}`"
+			},
+			{
+				"from": "const state = cfgSkillful.get(session.settings) ? \"on\" : \"off\";",
+				"to": "const state = cfgSkillful.get(session.settings) ? \"开启\" : \"关闭\";"
+			},
+			{
+				"from": "return `Skill listing: ${state}${tui ? \".\" : \" (session override; default from the skillful setting).\"}`;",
+				"to": "return `技能列表：${state}${tui ? \"。\" : \"（会话覆盖；默认取自 skillful 设置）。\"}`;"
+			},
+			{
+				"from": "return `Skill listing ${enabled ? \"enabled\" : \"disabled\"} for this session.`;",
+				"to": "return `当前会话技能列表已${enabled ? \"启用\" : \"禁用\"}。`;"
+			},
+			{
+				"from": "`Extended context: ${cfgExtendedContext.get(runtime.ctx.viewSession.settings) ? \"on\" : \"off\"}`",
+				"to": "`扩展上下文：${cfgExtendedContext.get(runtime.ctx.viewSession.settings) ? \"开启\" : \"关闭\"}`"
+			},
+			{
+				"from": "if (arg === \"status\") return `Extended context is ${current ? \"on\" : \"off\"}.`;",
+				"to": "if (arg === \"status\") return `扩展上下文为${current ? \"开启\" : \"关闭\"}。`;"
+			},
+			{
+				"from": "return `Extended context ${enabled ? \"enabled\" : \"disabled\"}.`;",
+				"to": "return `已${enabled ? \"启用\" : \"禁用\"}扩展上下文。`;"
+			},
+			{
+				"from": "if (!runtime.ctx.loopModeEnabled) return \"Loop: off\";",
+				"to": "if (!runtime.ctx.loopModeEnabled) return \"循环：关闭\";"
+			},
+			{
+				"from": "if (runtime.ctx.loopModePaused) return \"Loop: paused\";",
+				"to": "if (runtime.ctx.loopModePaused) return \"循环：已暂停\";"
+			},
+			{
+				"from": "if (bounds.length > 0) return `Loop: on (${bounds.join(\", \")})`;",
+				"to": "if (bounds.length > 0) return `循环：开启（${bounds.join(\"，\")}）`;"
+			},
+			{
+				"from": "if (runtime.ctx.loopPrompt) return \"Loop: on (repeating prompt)\";",
+				"to": "if (runtime.ctx.loopPrompt) return \"循环：开启（重复提示词）\";"
+			},
+			{
+				"from": "return \"Loop: on (waiting for next prompt)\";",
+				"to": "return \"循环：开启（等待下一个提示词）\";"
+			}
+		]
+	}
+]

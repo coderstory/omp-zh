@@ -4,7 +4,7 @@
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SOURCE_ROOT } from "./extract";
+import { ASSET_ROOT, SOURCE_ROOT } from "./extract";
 
 const GROUP_LABELS: Record<string, string> = {
 	Advisor: "顾问",
@@ -132,6 +132,39 @@ function patchSettingsUi(): void {
 	console.log("patch-target: settings.tsx 分组显示已接入中文映射");
 }
 
+interface DynamicRule {
+	readonly from: string;
+	readonly to: string;
+}
+
+function patchDynamicDisplay(): void {
+	const rulesFile = path.join(ASSET_ROOT, "config/dynamic-patches.json");
+	if (!fs.existsSync(rulesFile)) return;
+	const groups = JSON.parse(fs.readFileSync(rulesFile, "utf8")) as { file: string; rules: DynamicRule[] }[];
+	for (const group of groups) {
+		const file = path.join(SOURCE_ROOT, group.file);
+		if (!fs.existsSync(file)) {
+			throw new Error(`patch-target: 动态补丁目标文件不存在: ${group.file}`);
+		}
+		let text = fs.readFileSync(file, "utf8");
+		let changed = false;
+		for (const rule of group.rules) {
+			if (text.includes(rule.to)) continue;
+			if (!text.includes(rule.from)) {
+				throw new Error(
+					`patch-target: 动态补丁锚点未找到（上游可能变更）：${group.file} :: ${rule.from.slice(0, 80)}`,
+				);
+			}
+			text = text.replace(rule.from, rule.to);
+			changed = true;
+		}
+		if (changed) {
+			fs.writeFileSync(file, text);
+			console.log(`patch-target: ${group.file} 动态模板文案已中文化（${group.rules.length} 条规则）`);
+		}
+	}
+}
+
 /** 对 target 源码打补丁（幂等）。 */
 export function applyTargetPatches(): void {
 	if (!fs.existsSync(SOURCE_ROOT)) {
@@ -139,6 +172,7 @@ export function applyTargetPatches(): void {
 	}
 	patchSettingsDefs();
 	patchSettingsUi();
+	patchDynamicDisplay();
 }
 
 if (import.meta.main) applyTargetPatches();
