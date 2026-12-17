@@ -359,7 +359,19 @@ const tsChanged = changed.filter(f => /\.(ts|tsx)$/.test(f));
 if (tsChanged.length > 0 && !argv.includes("--no-fmt")) {
 	const rels = tsChanged.map(f => path.relative(ROOT, f).replaceAll("\\", "/"));
 	for (let i = 0; i < rels.length; i += 40) {
-		await $`bunx oxfmt ${rels.slice(i, i + 40)}`.cwd(ROOT).quiet();
+		const batch = rels.slice(i, i + 40);
+		try {
+			await $`bunx oxfmt ${batch}`.cwd(ROOT).quiet();
+		} catch (err) {
+			// 上游 .oxfmtrc.json ignorePatterns（如 browser-relay/extension）可能整批命中：
+			// oxfmt 对「全部被忽略」报 "Expected at least one target file" 退出 2，跳过该批即可。
+			const stderr = String((err as { stderr?: string | Uint8Array })?.stderr ?? "");
+			if (stderr.includes("Expected at least one target file")) {
+				console.log(`oxfmt: 批次全部被上游 ignore 规则排除，跳过（${i + 1}..${i + batch.length}）`);
+				continue;
+			}
+			throw err;
+		}
 	}
 }
 console.log(

@@ -17,6 +17,7 @@
  *   bun run.ts status
  */
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { applyTargetPatches } from "./scripts/patch-target";
 
@@ -91,32 +92,17 @@ async function prepare(args: string[]): Promise<void> {
 	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
 	const force = args.includes("--force");
 	const depth = argValue(args, "--depth") ?? "1";
-	const rawProxy =
-		argValue(args, "--proxy") ??
-		process.env.OMP_PROXY ??
-		process.env.HTTPS_PROXY ??
-		(process.env.CI ? "" : DEFAULT_PROXY);
-	const proxy = rawProxy === "none" ? "" : rawProxy;
+	const proxy = resolveProxy(args);
+	const { gitProxy, env } = buildGitEnv(proxy);
 	const url = `https://github.com/${repo}.git`;
-	const gitProxy = [
-		...(proxy ? ["-c", `http.proxy=${proxy}`, "-c", `https.proxy=${proxy}`] : []),
-		"-c",
-		"http.version=HTTP/1.1",
-		"-c",
-		"http.postBuffer=524288000",
-		"-c",
-		"core.compression=0",
-	];
-	const env: Record<string, string> = {
-		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
-		GIT_TERMINAL_PROMPT: "0",
-		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
-	};
 	const hasGit = fs.existsSync(path.join(TARGET, ".git"));
 	const validGit =
 		hasGit && (await run(["git", "-C", TARGET, "rev-parse", "--verify", "HEAD"], { cwd: ASSET_ROOT })).code === 0;
 	log(`同步源码：${repo}@${ref} → ${TARGET}（${proxy ? `代理 ${proxy}` : "直连"}）`);
 	if (validGit && !force) {
+		const prevHead = new TextDecoder()
+			.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
+			.trim();
 		const fetch = await run(
 			["git", "-C", TARGET, ...gitProxy, "fetch", "--depth", depth, "--no-tags", "origin", ref],
 			{
@@ -133,6 +119,18 @@ async function prepare(args: string[]): Promise<void> {
 			console.error(new TextDecoder().decode(reset.stderr));
 			fail("git reset --hard FETCH_HEAD 失败");
 		}
+		const head = new TextDecoder()
+			.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT, env })).stdout)
+			.trim();
+		if (prevHead && prevHead !== head) {
+			const connected = await ensureHistory(prevHead, ref, gitProxy, env);
+			if (connected) {
+				await printSyncReport(prevHead, env);
+			} else {
+				log(`警告：无法连通上次同步点 ${prevHead.slice(0, 9)} 的提交历史，跳过变更审查报告`);
+			}
+		}
+		writeMarker(head);
 		applyTargetPatches();
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
 		return;
@@ -162,8 +160,139 @@ async function prepare(args: string[]): Promise<void> {
 		console.error(new TextDecoder().decode(clone.stderr));
 		fail(`git clone 失败（请确认代理 ${proxy} 可用、可访问 ${url}）`);
 	}
+	writeMarker(new TextDecoder().decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout).trim());
 	applyTargetPatches();
 	log(`源码就绪：${TARGET}`);
+}
+
+const MARKER_FILE = path.join(ASSET_ROOT, "artifacts/last-sync.txt");
+
+/** 解析代理：--proxy 参数 > OMP_PROXY/HTTPS_PROXY 环境变量 > 本机默认 10808（CI 直连）。 */
+function resolveProxy(args: string[]): string {
+	const rawProxy =
+		argValue(args, "--proxy") ??
+		process.env.OMP_PROXY ??
+		process.env.HTTPS_PROXY ??
+		(process.env.CI ? "" : DEFAULT_PROXY);
+	return rawProxy === "none" ? "" : rawProxy;
+}
+
+/** 构造 git 调用的代理参数与环境变量。 */
+function buildGitEnv(proxy: string): { gitProxy: string[]; env: Record<string, string> } {
+	const gitProxy = [
+		...(proxy ? ["-c", `http.proxy=${proxy}`, "-c", `https.proxy=${proxy}`] : []),
+		"-c",
+		"http.version=HTTP/1.1",
+		"-c",
+		"http.postBuffer=524288000",
+		"-c",
+		"core.compression=0",
+	];
+	const env: Record<string, string> = {
+		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+		GIT_TERMINAL_PROMPT: "0",
+		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
+	};
+	return { gitProxy, env };
+}
+
+function readMarker(): string | null {
+	try {
+		return fs.readFileSync(MARKER_FILE, "utf8").trim() || null;
+	} catch {
+		return null;
+	}
+}
+
+function writeMarker(rev: string): void {
+	fs.mkdirSync(path.dirname(MARKER_FILE), { recursive: true });
+	fs.writeFileSync(MARKER_FILE, `${rev}\n`);
+}
+
+async function gitText(args: string[], env: Record<string, string>): Promise<string> {
+	const r = await run(["git", "-C", TARGET, ...args], { cwd: ASSET_ROOT, env });
+	return new TextDecoder().decode(r.stdout).trim();
+}
+
+/** 上次同步点是否已连通（是其 HEAD 的祖先）。 */
+async function isAncestor(rev: string, env: Record<string, string>): Promise<boolean> {
+	const r = await run(["git", "-C", TARGET, "merge-base", "--is-ancestor", rev, "HEAD"], { cwd: ASSET_ROOT, env });
+	return r.code === 0;
+}
+
+/**
+ * 浅克隆断连时逐轮加深历史（每轮 500 提交，最多 4 轮），仍连不通再尝试全量 unshallow，
+ * 直到上次同步点成为 HEAD 祖先——保证 verify 占位符守恒基线与变更审查可见。
+ */
+async function ensureHistory(prev: string, ref: string, gitProxy: string[], env: Record<string, string>): Promise<boolean> {
+	const exists = await run(["git", "-C", TARGET, "cat-file", "-e", prev], { cwd: ASSET_ROOT, env });
+	if (exists.code !== 0) return false; // 旧对象已不存在（曾被 --force 重克隆），永远连不上
+	if (await isAncestor(prev, env)) return true;
+	for (let i = 0; i < 4; i++) {
+		log(`加深提交历史（第 ${i + 1} 轮，每轮 500 个提交）…`);
+		await run(["git", "-C", TARGET, ...gitProxy, "fetch", "--deepen", "500", "--no-tags", "origin", ref], {
+			cwd: ASSET_ROOT,
+			env,
+		});
+		if (await isAncestor(prev, env)) return true;
+	}
+	if (!fs.existsSync(path.join(TARGET, ".git", "shallow"))) return await isAncestor(prev, env);
+	log("仍连不通，尝试全量补历史（--unshallow）…");
+	await run(["git", "-C", TARGET, ...gitProxy, "fetch", "--unshallow", "--no-tags", "origin", ref], {
+		cwd: ASSET_ROOT,
+		env,
+	});
+	return await isAncestor(prev, env);
+}
+
+/** 打印上次同步点 → 当前的变更审查报告：提交数、提交清单、翻译面内变更文件分布。 */
+async function printSyncReport(prev: string, env: Record<string, string>): Promise<void> {
+	const count = await gitText(["rev-list", "--count", `${prev}..HEAD`], env);
+	if (count === "0") {
+		log("距上次同步 0 个提交（源码无变化）");
+		return;
+	}
+	const logTxt = await gitText(["log", "--oneline", `${prev}..HEAD`], env);
+	const lines = logTxt.split("\n").filter(Boolean);
+	log(`距上次同步 ${count} 个提交，请先审查再 apply：`);
+	for (const l of lines.slice(0, 30)) log(`  ${l}`);
+	if (lines.length > 30) log(`  …（共 ${lines.length} 条）`);
+	const names = (await gitText(["diff", "--name-only", `${prev}..HEAD`], env)).split("\n").filter(Boolean);
+	const cfg = (await Bun.file(path.join(ASSET_ROOT, "config/pipeline.json")).json()) as { scope: string[] };
+	const prefixes = cfg.scope.map((s) => s.replace(/\/+$/, ""));
+	const inScope = names.filter((f) => prefixes.some((p) => f === p || f.startsWith(`${p}/`)));
+	const byDir: Record<string, number> = {};
+	for (const f of inScope) {
+		const d = f.split("/").slice(0, 2).join("/");
+		byDir[d] = (byDir[d] ?? 0) + 1;
+	}
+	const summary = Object.entries(byDir)
+		.map(([d, n]) => `${d} ${n}`)
+		.join("，");
+	log(`翻译面内变更文件：${inScope.length} 个${summary ? `（${summary}）` : ""}`);
+}
+
+/** diff — 按上次同步标记输出变更审查报告（prepare 时已自动打印，此命令供事后复查）。 */
+async function diffReport(args: string[]): Promise<void> {
+	ensureTarget();
+	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
+	const { gitProxy, env } = buildGitEnv(resolveProxy(args));
+	const marker = readMarker();
+	if (!marker) {
+		log("无上次同步记录（artifacts/last-sync.txt 不存在），请先 prepare");
+		return;
+	}
+	const head = await gitText(["rev-parse", "HEAD"], env);
+	if (marker === head) {
+		log(`当前源码即上次同步点 ${head.slice(0, 9)}，无新提交`);
+		return;
+	}
+	const connected = await ensureHistory(marker, ref, gitProxy, env);
+	if (!connected) {
+		log(`无法连通上次同步点 ${marker.slice(0, 9)} 的提交历史（可能被 --force 重克隆过）`);
+		return;
+	}
+	await printSyncReport(marker, env);
 }
 
 function status(): void {
@@ -201,28 +330,81 @@ async function auto(args: string[]): Promise<void> {
 	const strict = args.includes("--strict");
 	const desktop = args.includes("--desktop");
 	await prepare(args);
+	await pipelineTail(args, { noBuild, strict, desktop, withExtract: true });
+	log("\n全自动流程完成。");
+}
+
+/**
+ * 适配流程（推荐，替代 auto + CI）：同步 → 变更审查报告 → 差分新文案队列 →
+ * 翻译门禁（有未翻新文案即停下，交给 Claude 会话内直接翻译）→ 合并词典 →
+ * 应用 → 校验 → 测试 → 构建。词典补齐后重跑本命令即可继续。
+ */
+async function adapt(args: string[]): Promise<void> {
+	const prev = readMarker();
+	await prepare(args);
+	if (!prev) {
+		fail("无上次同步基线（artifacts/last-sync.txt 不存在），请先成功跑一次 prepare 建立基线");
+	}
+	const mergeFile = path.join(ASSET_ROOT, "dict/translations.json");
+	if (fs.existsSync(mergeFile)) {
+		const code = await runScript("translate.ts", ["--merge", mergeFile]);
+		if (code !== 0) fail("词典合并失败（占位符守恒违例，见上方明细）");
+	}
+	log("\n== new-strings 差分 ==");
+	let queue = 0;
+	{
+		const code = await runScript("translate.ts", ["--since", prev]);
+		if (code !== 0) fail("差分队列生成失败");
+		const artifact = JSON.parse(fs.readFileSync(path.join(ASSET_ROOT, "artifacts/new-strings.json"), "utf8")) as {
+			pending: unknown[];
+		};
+		queue = artifact.pending.length;
+	}
+	if (queue > 0) {
+		log(`\n还有 ${queue} 条新文案未翻译，已停下等待翻译：`);
+		log("  1. 在 Claude 会话中阅读 artifacts/new-strings.json（含原文与文件上下文）");
+		log("  2. 把译文按 {\"英文\": \"中文\"} 写入 dict/translations.json（勿翻 CSS 类名/色值/品牌名/复数拼接参数）");
+		log("  3. 重跑 bun run.ts adapt 自动合并并继续应用→校验→测试→构建");
+		return;
+	}
+	log("新文案已全部入典，继续适配。");
+	await pipelineTail(args, {
+		noBuild: args.includes("--no-build"),
+		strict: args.includes("--strict"),
+		desktop: args.includes("--desktop"),
+		install: !args.includes("--desktop") && !args.includes("--no-install"),
+		withExtract: false,
+	});
+	log("\n适配流程完成。");
+}
+
+/** 流水线尾部：应用 → 校验 → 测试 → 构建/安装（auto/adapt 共用）。 */
+async function pipelineTail(
+	args: string[],
+	opts: { noBuild: boolean; strict: boolean; desktop: boolean; install?: boolean; withExtract: boolean },
+): Promise<void> {
 	const applyArgs = args.includes("--no-fmt") ? ["--no-fmt"] : [];
 	const steps: [string, string[]][] = [
-		["extract", []],
+		...(opts.withExtract ? (["extract", []] as [string, string[]][]) : []),
 		["translate", []],
 		["apply", applyArgs],
-		["verify", strict ? ["--strict"] : []],
+		["verify", opts.strict ? ["--strict"] : []],
 	];
 	for (const [step, stepArgs] of steps) {
 		log(`\n== ${step} ==`);
 		const code = await runScript(`${step}.ts`, stepArgs);
 		if (code !== 0) {
-			fail(`全自动流程在 ${step} 步骤失败（退出码 ${code}）`);
+			fail(`流程在 ${step} 步骤失败（退出码 ${code}）`);
 		}
 	}
 	log("\n== test ==");
 	const testCode = await runTests([]);
-	if (testCode !== 0) fail(`全自动流程在 test 步骤失败（退出码 ${testCode}）`);
-	if (!noBuild) {
+	if (testCode !== 0) fail(`流程在 test 步骤失败（退出码 ${testCode}）`);
+	if (!opts.noBuild) {
 		log("\n== build ==");
-		await build(desktop ? ["--desktop"] : []);
+		const buildArgs = opts.desktop ? ["--desktop"] : opts.install ? ["--install"] : [];
+		await build(buildArgs);
 	}
-	log("\n全自动流程完成。");
 }
 
 async function build(args: string[]): Promise<void> {
@@ -253,6 +435,36 @@ async function build(args: string[]): Promise<void> {
 			log(`未找到桌面目录：${desktop}（跳过复制）`);
 		}
 	}
+	if (args.includes("--install")) await install();
+}
+
+/**
+ * 安装 dist/omp-zh.exe 到本机运行位（默认 %LOCALAPPDATA%\omp\omp.exe，可用 OMP_INSTALL_DIR 覆盖）。
+ * 目标正在运行时无法覆盖但可以改名：先把旧 exe 改名让位（运行中的会话继续用改名后的旧文件），
+ * 再落新文件，下次启动即为新版——与 Claude Code 的热更新同款做法。
+ */
+async function install(): Promise<void> {
+	const installDir = process.env.OMP_INSTALL_DIR ?? path.join(os.homedir(), "AppData", "Local", "omp");
+	const dest = path.join(installDir, "omp.exe");
+	const src = path.join(ASSET_ROOT, "dist", "omp-zh.exe");
+	if (!fs.existsSync(src)) fail(`未找到待安装产物：${src}（请先 build）`);
+	fs.mkdirSync(installDir, { recursive: true });
+	if (fs.existsSync(dest)) {
+		for (const old of fs.readdirSync(installDir)) {
+			if (/^omp\.exe\..*\.bak$/.test(old)) {
+				try {
+					fs.rmSync(path.join(installDir, old), { force: true });
+				} catch {
+					// 仍有进程占用旧备份，忽略，下次安装再清
+				}
+			}
+		}
+		const bak = path.join(installDir, `omp.exe.${Date.now()}.bak`);
+		fs.renameSync(dest, bak);
+		log(`旧版已让位：${bak}（运行中的会话继续用它，退出后可删）`);
+	}
+	fs.copyFileSync(src, dest);
+	log(`已安装：${dest}（重启 omp 后生效）`);
 }
 
 function usage(): void {
@@ -260,12 +472,16 @@ function usage(): void {
 
 用法：
   bun run.ts prepare [--repo owner/name] [--ref main] [--depth 1] [--force] [--proxy url]
-                                                                           在 zh-cn/target 仅拉取 main 主分支（--single-branch --depth 1、代理 127.0.0.1:10808）
+                                                                           在 zh-cn/target 仅拉取 main 主分支（--single-branch --depth 1、代理 127.0.0.1:10808）；
+                                                                           已有源码则增量 fetch，自动加深历史并打印变更审查报告
+  bun run.ts diff [--ref main]                                              按上次同步标记复查变更报告（提交清单 + 翻译面变更文件）
   bun run.ts extract [--scope a.ts,b.ts]                                   提取候选 → artifacts/candidates.json
-  bun run.ts translate [--merge <file>]                                    生成待翻队列 / 回填词典
+  bun run.ts translate [--merge <file>] [--since <ref>]                     待翻队列 / 回填词典 / 提交区间新增文案差分队列
   bun run.ts apply [--scope ...] [--no-fmt]                                应用词典到 target 源码与测试断言
   bun run.ts verify [--strict] [--base <ref>] [--scope ...]                残留扫描 + 占位符守恒
   bun run.ts auto [--strict] [--no-build] [--no-fmt] [--desktop]           全自动：同步源码 → extract → translate → apply → verify → test → build
+  bun run.ts adapt [--strict] [--no-build] [--no-fmt] [--desktop]        适配：同步+审查报告 → 差分新文案队列（未翻完即停）→ 应用 → 校验 → 测试 → 构建+安装（默认装到本机运行位，--desktop 改为复制到桌面）
+  bun run.ts install                                                       把 dist/omp-zh.exe 热换安装到 %LOCALAPPDATA%\omp\omp.exe（运行中先改名旧 exe）
   bun run.ts patch                                                          给 target 打设置分组中文显示补丁（幂等）
   bun run.ts all                                                           extract → apply → verify
   bun run.ts test                                                          流水线单测
@@ -278,6 +494,9 @@ async function main(): Promise<void> {
 	switch (cmd) {
 		case "prepare":
 			await prepare(rest);
+			return;
+		case "diff":
+			await diffReport(rest);
 			return;
 		case "patch":
 			ensureTarget();
@@ -302,11 +521,17 @@ async function main(): Promise<void> {
 		case "auto":
 			await auto(rest);
 			return;
+		case "adapt":
+			await adapt(rest);
+			return;
 		case "test":
 			ensureTarget();
 			process.exit(await runTests(rest));
 		case "build":
 			await build(rest);
+			return;
+		case "install":
+			await install();
 			return;
 		case "status":
 			status();

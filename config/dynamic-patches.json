@@ -83,5 +83,35 @@
 				"to": "return \"循环：开启（等待下一个提示词）\";"
 			}
 		]
+	},
+	{
+		"file": "packages/coding-agent/src/modes/view-model/overlays/wrapped.ts",
+		"rules": [
+			{
+				"from": "function plural(n: number, one: string, many = `${one}s`): string {\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}",
+				"to": "const PLURAL_ZH: Record<string, string> = { day: \"天\", hour: \"小时\", prompt: \"条提示词\", era: \"个时代\", time: \"次\", agent: \"个智能体\", provider: \"家提供商\", model: \"个模型\", word: \"个词\", page: \"页\", tweet: \"条推文\", copy: \"册\", interruption: \"次打断\", title: \"个标题\" };\nfunction plural(n: number, one: string, many = `${one}s`): string {\n\tconst zh = PLURAL_ZH[one] ?? (/[\\u4e00-\\u9fff]/.test(one) ? one : undefined);\n\tif (zh) return `${num(n)} ${zh}`;\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}"
+			},
+			{
+				"from": "`${num(weeks)} forty-hour work week${weeks === 1 ? \"\" : \"s\"}`",
+				"to": "`${num(weeks)} forty-hour work week`"
+			},
+			{
+				"from": "unit: time.hours === 1 ? \"hour\" : \"hours\"",
+				"to": "unit: \"小时\""
+			},
+			{
+				"from": "{ label: \"please\", value: voice.please / most, text: num(voice.please) },",
+				"to": "{ label: \"请\", value: voice.please / most, text: num(voice.please) },"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/test/wrapped-deck.test.ts",
+		"rules": [
+			{
+				"from": "toContain(\"pages\")",
+				"to": "toContain(\"页\")"
+			}
+		]
 	}
 ]

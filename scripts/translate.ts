@@ -3,10 +3,12 @@
  * translate — 词典维护入口。
  * 无参：产 pending.json（$stage 注明快照时机；scope 内未翻候选去重 + file:line 上下文，供人工/LLM 翻译）。
  * --merge <file>：把 {en: zh} 译文回填 dict.json，逐条校验占位符多重集守恒，违例整批拒绝并列明细。
- * 用法: bun zh-cn/scripts/translate.ts [--merge zh-cn/dict/translations.json]
+ * --since <ref>：差分模式，产 new-strings.json（ref..HEAD 新增且词典未覆盖的文案，翻译后经 --merge 回填）。
+ * 用法: bun zh-cn/scripts/translate.ts [--merge zh-cn/dict/translations.json] [--since <ref>]
  */
 import * as path from "node:path";
-import { ASSET_ROOT, dictLookup, extractScope, loadConfig, loadDict, placeholderViolation } from "./extract";
+import { $ } from "bun";
+import { ASSET_ROOT, ROOT, dictLookup, extractFromText, extractScope, loadConfig, loadDict, placeholderViolation } from "./extract";
 
 const argv = process.argv;
 const dictPath = path.join(ASSET_ROOT, "dict/dict.json");
@@ -40,6 +42,44 @@ if (mergeIdx >= 0) {
 	console.log(
 		`merged: ${Object.keys(incoming).length} entries → dict/dict.json (total ${Object.keys(dict.entries).length})`,
 	);
+} else if (argv.includes("--since")) {
+	// --since <ref>：差分模式。对比 ref..HEAD 两个上游提交版本的 scope 文件，
+	// 只收集「本次更新新增且词典未覆盖」的英文文案 → artifacts/new-strings.json。
+	// 用提交版本而非工作区，避免 apply 已翻文本混入差分。
+	const ref = argv[argv.indexOf("--since") + 1];
+	if (!ref) {
+		console.error("--since 需要一个 git ref 参数（上次同步点，如提交哈希）");
+		process.exit(2);
+	}
+	const changed = (await $`git diff --name-only ${ref}..HEAD`.cwd(ROOT).quiet().text())
+		.split("\n")
+		.filter(Boolean);
+	const prefixes = cfg.scope.map((s) => s.replace(/\/+$/, ""));
+	const pending = new Map<string, { en: string; ctx: string[] }>();
+	let files = 0;
+	for (const rel of changed) {
+		if (!prefixes.some((p) => rel === p || rel.startsWith(`${p}/`))) continue;
+		if (!/\.(ts|tsx|txt)$/.test(rel)) continue;
+		const hasOld = (await $`git cat-file -e ${ref}:${rel}`.cwd(ROOT).quiet().nothrow()).exitCode === 0;
+		const oldText = hasOld ? await $`git show ${ref}:${rel}`.cwd(ROOT).quiet().text() : "";
+		const newText = await $`git show HEAD:${rel}`.cwd(ROOT).quiet().text();
+		const oldSet = new Set(extractFromText(rel, oldText).map((c) => c.en));
+		for (const c of extractFromText(rel, newText)) {
+			if (oldSet.has(c.en)) continue;
+			if (dictLookup(dict, c.file, c.en) !== undefined) continue;
+			const item = pending.get(c.en) ?? { en: c.en, ctx: [] };
+			item.ctx.push(`${c.file}:${c.line}`);
+			pending.set(c.en, item);
+		}
+		files++;
+	}
+	const head = (await $`git rev-parse HEAD`.cwd(ROOT).quiet().text()).trim();
+	const out = path.join(ASSET_ROOT, "artifacts/new-strings.json");
+	await Bun.write(
+		out,
+		`${JSON.stringify({ $since: ref, $head: head, $stage: "差分队列：ref..HEAD 新增且词典未覆盖的英文文案，翻译后经 translate --merge 回填", pending: [...pending.values()] }, null, "\t")}\n`,
+	);
+	console.log(`new-strings: ${pending.size} unique（${ref}..${files} 个翻译面文件）→ artifacts/new-strings.json`);
 } else {
 	const candidates = await extractScope(cfg.scope);
 	const pending = new Map<string, { en: string; ctx: string[] }>();

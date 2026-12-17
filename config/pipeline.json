@@ -63,7 +63,8 @@
 		"packages/coding-agent/test/slash-commands",
 		"packages/coding-agent/test/cli",
 		"packages/coding-agent/test/cli-command-metadata.test.ts",
-		"packages/utils/test/cli-help.test.ts"
+		"packages/utils/test/cli-help.test.ts",
+		"packages/coding-agent/test/wrapped-deck.test.ts"
 	],
 	"exempt": [
 		"^\\s*\\[[A-Z_]+\\]\\s*$",

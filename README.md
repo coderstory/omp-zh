@@ -23,12 +23,16 @@
 ## 常用命令（在 zh-cn 目录执行）
 
 ```bash
-bun run.ts prepare                     # 仅拉取 main 分支到 target（默认 --depth 1；本地走 10808 代理，CI 直连）
+bun run.ts prepare                     # 仅拉取 main 分支到 target（默认 --depth 1；本地走 10808 代理，同步后自动加深历史并打印变更审查报告）
+bun run.ts diff                       # 按上次同步标记复查变更报告（提交清单 + 翻译面变更文件）
 bun run.ts extract
-bun run.ts translate
+bun run.ts translate                  # 生成待翻队列；--since <ref> 生成提交区间差分新文案队列
+bun run.ts translate --merge <file>   # 回填译文词典（占位符守恒校验）
 bun run.ts apply --no-fmt              # 或默认带 oxfmt 格式化
 bun run.ts verify                      # --strict 有残留/守恒违例时退出码 1
 bun run.ts patch                       # 打设置分组/动态模板中文补丁（prepare 会自动调用）
+bun run.ts adapt --desktop             # 推荐适配流程：同步+审查报告 → 差分新文案队列（未翻完即停，等会话内翻译）→ 应用 → 校验 → 测试 → 构建安装（默认热换装到本机 %LOCALAPPDATA%\omp；--desktop 改为复制到桌面）
+bun run.ts install                     # 把 dist/omp-zh.exe 热换安装到 %LOCALAPPDATA%\omp\omp.exe（目标在运行时先改名旧 exe 让位，重启 omp 生效新版）
 bun run.ts auto                        # 全自动：同步源码→提取→翻译队列→应用→校验→测试→构建
 bun run.ts build --desktop             # 构建 exe 并复制到桌面
 bun run.ts test                        # 流水线单测
@@ -38,5 +42,11 @@ Windows 可直接双击 `run.bat`（无参数进入中文编号菜单，第 1 �
 `http://127.0.0.1:10808`（可在环境变量 `OMP_PROXY` 覆盖）。源码扫描范围覆盖 TUI/CLI、设置页、
 仪表盘网页（`packages/stats/src/client`）、`collab-web`、浏览器扩展、TUI 库与 metaharness web。
 
-`.github/workflows/ci.yml` 定义了 GitHub Actions 流水线（push/PR/定时/手动）：安装依赖 →
-克隆上游到 target → extract → apply → verify → 流水线单测。
+## 推荐的适配方式（在 Claude 会话内完成翻译）
+
+上游更新后不再走 CI，直接在 Claude Code 里说「适配 omp 新版本」即可触发项目级 skill
+`.claude/skills/omp-adapt`，流程为：`bun run.ts adapt` 同步源码并打印变更审查报告 →
+生成差分新文案队列 `artifacts/new-strings.json` → Claude 会话内直接翻译并写入
+`dict/translations.json` → 重跑 `adapt` 自动合并、应用、校验、测试并构建，随后热换安装到
+`%LOCALAPPDATA%\omp\omp.exe`（正在运行的旧 exe 先改名让位，重启 omp 生效新版）。
+翻译守则（不翻 CSS 类名/色值/品牌名/复数拼接参数、占位符守恒）详见 skill 文档。
