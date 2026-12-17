@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "tool": "omp-config-backup",
-  "createdAt": "2026-12-17T15:55:06.539Z",
-  "name": "20261217-235506",
+  "createdAt": "2026-12-17T15:59:48.316Z",
+  "name": "20261217-235948",
   "ompHome": "C:\\Users\\Administrator\\.omp",
   "categories": [
     "config",
@@ -63,34 +63,30 @@
       "kind": "file",
       "files": 1,
       "bytes": 245092
+    }
+  ],
+  "requiresDownload": [
+    {
+      "path": "agent/cache/tiny-models",
+      "kind": "dir",
+      "size": 362927071,
+      "modelHint": "lfm2.5-230m"
     },
     {
       "path": "agent/cache/tiny-models",
       "kind": "dir",
-      "files": 11,
-      "bytes": 362927071
-    }
-  ],
-  "skippedLarge": [
-    {
-      "path": "agent/cache/tiny-models/LiquidAI/LFM2.5-230M-ONNX/onnx/model_q4.onnx_data",
-      "size": 211111936,
-      "modelHint": "lfm2.5-230m"
-    },
-    {
-      "path": "agent/cache/tiny-models/predict/HuggingFaceTB--SmolLM2-135M/SmolLM2-135M.Q8_0.gguf",
-      "size": 144810464,
+      "size": 362927071,
       "modelHint": "smollm"
     }
   ],
   "redactedFiles": [
     "agent/models.yml"
   ],
-  "fileCount": 20,
-  "totalBytes": 24217084,
+  "fileCount": 11,
+  "totalBytes": 17212413,
   "notes": [
-    "仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp 与会话历史。",
+    "仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp、会话历史与登录凭据（agent.db / .env 之外的 auth-broker.token）。",
     "文本配置中的 apiKey/token/secret/password 等字段已脱敏为 __OMP_BACKUP_REDACTED__；原始值只存于本地 secrets.local.json（已 gitignore）。",
-    "超过 95 MiB 的模型权重未复制，记录在 skippedLarge，还原时由 omp 重新下载。"
+    "已下载模型目录（agent/cache/tiny-models）与超过 95 MiB 的文件不复制，记录在 requiresDownload，还原时由 omp 重新下载。"
   ]
 }

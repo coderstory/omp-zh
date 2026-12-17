@@ -35,14 +35,16 @@ const CONFIG_FILES = [
 	"marketplaces.json",
 ];
 const CONFIG_DIRS = ["agent/skills", "agent/agents", "agent/commands", "agent/rules", "agent/prompts", "plugins"];
-/** 模型配置与已下载模型（只含全局用户数据）。超大权重不复制，改由还原时 omp 重新下载。 */
+/** 模型配置与已下载模型（只含全局用户数据）。模型权重目录不复制，改由还原时 omp 重新下载。 */
 const MODEL_FILES = [
 	"agent/models.db",
 	"agent/models.db-wal",
 	"agent/models.db-shm",
 	"agent/cache/models-catalog.bin",
 ];
-const MODEL_DIRS = ["agent/cache/tiny-models"];
+const MODEL_DIRS: string[] = [];
+/** 整目录不备份的已下载模型：含 .omp-ready 等就绪标记，整目录重下才安全。 */
+const DOWNLOAD_ON_RESTORE_DIRS = ["agent/cache/tiny-models"];
 
 const TEXT_EXTENSIONS: Record<string, true> = {
 	".yml": true,
@@ -224,6 +226,30 @@ function modelHintFor(rel: string): string {
 	return "all";
 }
 
+/** 扫描一个模型目录，统计体积并推断还原时需要下载的模型 hint。 */
+function scanModelDir(absDir: string): { hints: string[]; files: number; size: number } {
+	const hints: Record<string, true> = {};
+	let files = 0;
+	let size = 0;
+	const walk = (dirAbs: string, rel: string) => {
+		for (const dirent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+			const childAbs = path.join(dirAbs, dirent.name);
+			const childRel = path.posix.join(rel, dirent.name);
+			if (dirent.isSymbolicLink()) continue;
+			if (dirent.isDirectory()) {
+				walk(childAbs, childRel);
+			} else if (dirent.isFile()) {
+				files++;
+				size += fs.statSync(childAbs).size;
+				hints[modelHintFor(childRel)] = true;
+			}
+		}
+	};
+	walk(absDir, "");
+	if (Object.keys(hints).length === 0) hints.all = true;
+	return { hints: Object.keys(hints), files, size };
+}
+
 interface FileEntry {
 	path: string;
 	category: "config" | "models";
@@ -241,6 +267,13 @@ interface SourceSummary {
 	bytes: number;
 }
 
+interface DownloadNeed {
+	path: string;
+	kind: "file" | "dir";
+	size: number;
+	modelHint: string;
+}
+
 interface Manifest {
 	schemaVersion: 1;
 	tool: "omp-config-backup";
@@ -250,7 +283,7 @@ interface Manifest {
 	categories: string[];
 	maxFileMb: number;
 	sources: SourceSummary[];
-	skippedLarge: Array<{ path: string; size: number; modelHint: string }>;
+	requiresDownload: DownloadNeed[];
 	redactedFiles: string[];
 	fileCount: number;
 	totalBytes: number;
@@ -332,7 +365,7 @@ function backup(args: string[]): void {
 	const entries: FileEntry[] = [];
 	const secrets: Record<string, string> = {};
 	const sources: SourceSummary[] = [];
-	const skippedLarge: Array<{ path: string; size: number; modelHint: string }> = [];
+	const requiresDownload: DownloadNeed[] = [];
 	let totalBytes = 0;
 	let fileCount = 0;
 
@@ -340,7 +373,7 @@ function backup(args: string[]): void {
 		const stat = fs.statSync(abs);
 		const size = stat.size;
 		if (size > maxBytes) {
-			skippedLarge.push({ path: rel, size, modelHint: modelHintFor(rel) });
+			requiresDownload.push({ path: rel, kind: "file", size, modelHint: modelHintFor(rel) });
 			entries.push({ path: rel, category, size, stored: "skipped-large", modelHint: modelHintFor(rel) });
 			return;
 		}
@@ -392,6 +425,11 @@ function backup(args: string[]): void {
 			return;
 		}
 		if (!stat.isDirectory()) return;
+		if (category === "models" && DOWNLOAD_ON_RESTORE_DIRS.includes(rel)) {
+			const scan = scanModelDir(abs);
+			for (const hint of scan.hints) requiresDownload.push({ path: rel, kind: "dir", size: scan.size, modelHint: hint });
+			return;
+		}
 		let dirBytes = 0;
 		let dirFiles = 0;
 		const walk = (dirAbs: string, dirRel: string) => {
@@ -418,6 +456,7 @@ function backup(args: string[]): void {
 	if (includeModels) {
 		for (const rel of MODEL_FILES) collect(rel, "models");
 		for (const rel of MODEL_DIRS) collect(rel, "models");
+		for (const rel of DOWNLOAD_ON_RESTORE_DIRS) collect(rel, "models");
 	}
 
 	const manifest: Manifest = {
@@ -429,14 +468,14 @@ function backup(args: string[]): void {
 		categories,
 		maxFileMb: Math.floor(maxBytes / 1024 / 1024),
 		sources,
-		skippedLarge,
+		requiresDownload,
 		redactedFiles: Object.keys(secrets).map(rel => rel),
 		fileCount,
 		totalBytes,
 		notes: [
-			"仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp 与会话历史。",
+			"仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp、会话历史与登录凭据（agent.db / .env 之外的 auth-broker.token）。",
 			"文本配置中的 apiKey/token/secret/password 等字段已脱敏为 " + PLACEHOLDER + "；原始值只存于本地 secrets.local.json（已 gitignore）。",
-			`超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 的模型权重未复制，记录在 skippedLarge，还原时由 omp 重新下载。`,
+			"已下载模型目录（agent/cache/tiny-models）与超过 " + Math.floor(maxBytes / 1024 / 1024) + " MiB 的文件不复制，记录在 requiresDownload，还原时由 omp 重新下载。",
 		],
 	};
 	if (Object.keys(secrets).length > 0) {
@@ -444,9 +483,9 @@ function backup(args: string[]): void {
 	}
 	fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
 	console.log(`备份完成：${backupDir}`);
-	console.log(`  文件 ${fileCount} 个（${(totalBytes / 1024 / 1024).toFixed(1)} MiB）；脱敏 ${manifest.redactedFiles.length} 个；跳过大文件 ${skippedLarge.length} 个`);
+	console.log(`  文件 ${fileCount} 个（${(totalBytes / 1024 / 1024).toFixed(1)} MiB）；脱敏 ${manifest.redactedFiles.length} 个；待还原下载 ${requiresDownload.length} 项`);
 	if (manifest.redactedFiles.length > 0) console.log(`  原始密钥已存本地 ${path.join(backupDir, "secrets.local.json")}（不提交 git）`);
-	if (skippedLarge.length > 0) console.log(`  大文件将在还原时下载：${skippedLarge.map(f => `${f.path} (${f.modelHint})`).join(", ")}`);
+	if (requiresDownload.length > 0) console.log(`  还原时下载：${requiresDownload.map(f => `${f.path} (${f.modelHint})`).join(", ")}`);
 }
 
 function findOmpBin(flags: Record<string, string | boolean>): string | null {
@@ -456,14 +495,21 @@ function findOmpBin(flags: Record<string, string | boolean>): string | null {
 	if (found) return found;
 	const win = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "omp", "omp.exe");
 	if (fs.existsSync(win)) return win;
+	const dist = path.join(REPO_ROOT, "dist", "omp-zh.exe");
+	if (fs.existsSync(dist)) return dist;
 	return null;
+}
+
+function downloadHints(needs: DownloadNeed[]): string[] {
+	const hints = [...new Set(needs.map(need => need.modelHint))];
+	return hints.includes("all") ? ["all"] : hints;
 }
 
 function runDownload(flags: Record<string, string | boolean>, hints: string[]): void {
 	const unique = [...new Set(hints)];
 	const omp = findOmpBin(flags);
 	if (!omp) {
-		console.warn(`未找到 omp 可执行文件；请手动运行：omp tiny-models download ${unique.join(" / ")}`.replace(/ \/ /g, " && omp tiny-models download "));
+		console.warn(`未找到 omp 可执行文件；请手动运行：${unique.map(hint => `omp tiny-models download ${hint}`).join(" && ")}`);
 		return;
 	}
 	for (const hint of unique) {
@@ -547,10 +593,10 @@ function restore(args: string[]): void {
 		written++;
 	}
 
+	const needs = manifest?.requiresDownload ?? [];
 	if (dryRun) {
-		if (manifest?.skippedLarge.length) {
-			console.log(`[dry-run] 将下载模型：${[...new Set(manifest.skippedLarge.map(f => f.modelHint))].join(", ")}`);
-		}
+		const hints = downloadHints(needs);
+		if (hints.length) console.log(`[dry-run] 将下载模型：${hints.join(", ")}`);
 		return;
 	}
 	console.log(`还原完成：写入 ${written} 个文件 → ${home}`);
@@ -559,8 +605,8 @@ function restore(args: string[]): void {
 		console.warn(`  仍有 ${remainingPlaceholders} 处脱敏占位符（${PLACEHOLDER}）未填充，涉及：${[...new Set(placeholderFiles)].join(", ")}`);
 		console.warn("  请在 omp 中补填对应 apiKey/token，或从备份来源机器复制 secrets.local.json 后重跑 restore --yes");
 	}
-	if (manifest?.skippedLarge.length && !flags["no-download"]) {
-		runDownload(flags, manifest.skippedLarge.map(f => f.modelHint));
+	if (needs.length && !flags["no-download"]) {
+		runDownload(flags, downloadHints(needs));
 	}
 }
 
@@ -587,7 +633,7 @@ function list(): void {
 		const m: Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
 		console.log(
 			`${name}  ${m.createdAt ?? ""}  ${m.fileCount} 文件 / ${(m.totalBytes / 1024 / 1024).toFixed(1)} MiB  ` +
-				`分类[${(m.categories ?? []).join(",")}]  脱敏 ${m.redactedFiles?.length ?? 0}  待下载 ${m.skippedLarge?.length ?? 0}`,
+				`分类[${(m.categories ?? []).join(",")}]  脱敏 ${m.redactedFiles?.length ?? 0}  待下载 ${m.requiresDownload?.length ?? 0}`,
 		);
 	}
 }

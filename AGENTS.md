@@ -36,7 +36,7 @@ prepare(同步 target/ + patch-target 补丁)
 | `docs/PLAN.md` | 汉化方案、白/黑名单、架构决策与批次记录 |
 | `.claude/skills/omp-adapt/` | 上游更新适配流程（会话内翻译）的项目 skill |
 | `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
-| `backups/` | 全局配置备份目录，每次备份独立子目录 `<时间戳>/`；文本配置脱敏后入库，`secrets.local.json` 为本地忽略项，超大模型权重不备份（还原时由 `omp tiny-models download` 重新下载） |
+| `backups/` | 全局配置备份目录，每次备份独立子目录 `<时间戳>/`；文本配置脱敏后入库，`secrets.local.json` 为本地忽略项；下载模型目录 `agent/cache/tiny-models` 不备份，还原时由 `omp tiny-models download` 重新下载 |
 | `target/` | 上游浅克隆（gitignore，由 `prepare` 维护；`OMP_SOURCE_ROOT` 可覆盖） |
 | `artifacts/` | 流水线快照（gitignore：`last-sync.txt`、`candidates.json`、`pending.json`、`new-strings.json`） |
 | `dist/` | 构建产物 `omp-zh.exe`（gitignore） |
@@ -44,7 +44,7 @@ prepare(同步 target/ + patch-target 补丁)
 
 ## Development Commands
 
-在项目根目录执行（运行时为 Bun，`bun` 需在 PATH；`run.bat` 自带 bun 发现链）：
+在项目根目录执行（运行时为 Bun，`bun` 需在 PATH；Git Bash 的 PATH 可能没有 bun，此时用 `run.bat <子命令>` 或显式调用本机 `bun.exe` 绝对路径）：
 
 ```bash
 bun install                          # 安装两个 devDependency（@babel/parser、oxfmt）
