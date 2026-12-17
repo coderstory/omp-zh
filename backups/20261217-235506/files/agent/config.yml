@@ -1,0 +1,135 @@
+# 模型角色路由（对应 Claude Code 的模型配置迁移）
+modelRoles:
+  smol: cc-switch-zhipu-glm/glm-5.3-flash:max
+  plan: cc-switch-open-code-go/deepseek-v4.1-flash:high
+  slow: cc-switch-open-code-go/deepseek-v4.1-flash:high
+  commit: cc-switch-open-code-go/deepseek-v4.1-flash:high
+  tiny: local/lfm2.5-230m
+  task: cc-switch-open-code-go/deepseek-v4.1-flash:high
+  default: cc-switch-zhipu-glm/glm-5.4:high
+  advisor: cc-switch-open-code-go/deepseek-v4.1-flash:high
+  vision: cc-switch-open-code-go/deepseek-v4.1-flash:high
+symbolPreset: unicode
+composer:
+  shape: rule
+  tokenRate: true
+  providerIcon: true
+  bar:
+    - path
+    - git
+    - mode
+theme:
+  dark: dark-tokyo-night
+  light: light-cyberpunk
+update:
+  auto: true
+  channel: canary
+setupVersion: 3
+autolearn:
+  enabled: true
+  autoContinue: true
+memory:
+  backend: mnemopi
+display:
+  stepSummaries: true
+  subagentLivePreview: true
+  toolActivity: concise
+  advisorCollapsedLines: 3
+  cacheMissMarker: true
+spelling:
+  autocomplete: smollm
+providers:
+  cacheRetention: long
+  tinyModelDevice: default
+compaction:
+  idleTimeoutSeconds: 120
+  idleThresholdTokens: 300000
+  handoffSaveToDisk: true
+  thresholdPercent: 80
+hideThinkingBlock: true
+colorBlindMode: false
+statusLine:
+  preset: minimal
+  separator: block
+  contextLine: annotated
+  transparent: true
+  showHookStatus: false
+tui:
+  imeSafeCursor: true
+  tight: true
+  mouse: true
+  textSizing: true
+  resizeScrollback: append
+  screen: inline
+terminal:
+  programStatus: true
+showHardwareCursor: false
+advisor:
+  enabled: true
+  syncBacklog: "3"
+  continueSeverity: concern
+  reviewMode: turn
+  reviewInterval: 1
+title:
+  icons: nf+emoji
+proseOnlyThinking: true
+steeringMode: one-at-a-time
+interruptMode: immediate
+loop:
+  mode: prompt
+doubleEscapeAction: rewind
+input:
+  confirmExit: confirm
+  confirmClear: confirm
+treeFilterMode: branches
+tools:
+  approval: {}
+error:
+  notify: on
+autoResume: true
+startup:
+  showSplash: true
+  setupWizard: false
+  checkUpdate: false
+marketplace:
+  autoUpdate: auto
+power:
+  sleepPrevention: system
+features:
+  unexpectedStopDetection: smart
+mnemopi:
+  embeddingVariant: multilingual
+  proactiveLinking: true
+  noEmbeddings: true
+  llmMode: smol
+edit:
+  mode: hashline
+  blackbox:
+    enabled: true
+  autoRepair:
+    enabled: true
+read:
+  renderMarkdown: true
+  toolResultPreview: true
+bash:
+  allowCompoundCommands: true
+shellMinimizer:
+  sourceOutlineLevel: aggressive
+python:
+  kernelMode: session
+astGrep:
+  enabled: true
+checkpoint:
+  enabled: true
+task:
+  eager: preferred
+  autoParallel: suggest
+  structured: true
+  maxConcurrency: 4
+  maxEffort: max
+  isolation:
+    enabled: true
+isolation:
+  backend: auto
+telemetry:
+  otlpExportEnabled: false

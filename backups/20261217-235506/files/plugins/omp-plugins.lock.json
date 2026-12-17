@@ -1,0 +1,10 @@
+{
+  "plugins": {
+    "devflow": {
+      "version": "0.49.18",
+      "enabledFeatures": null,
+      "enabled": true
+    }
+  },
+  "settings": {}
+}

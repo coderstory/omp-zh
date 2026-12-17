@@ -1,0 +1,604 @@
+#!/usr/bin/env bun
+/**
+ * omp 全局配置备份 / 还原工具（只操作全局 ~/.omp，不碰项目级 .omp）。
+ *
+ * 用法：
+ *   bun backup.ts backup  [--name <label>] [--no-models] [--home <omp-home>] [--max-file-mb <n>]
+ *   bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]
+ *   bun backup.ts list
+ */
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+
+const SKILL_DIR = import.meta.dir;
+const REPO_ROOT = path.resolve(SKILL_DIR, "../../..");
+const BACKUP_ROOT = path.join(REPO_ROOT, "backups");
+const PLACEHOLDER = "__OMP_BACKUP_REDACTED__";
+const DEFAULT_MAX_FILE_MB = 95;
+
+/** 全局配置面（相对 omp 根，默认 ~/.omp）。项目级 <cwd>/.omp 永不在内。 */
+const CONFIG_FILES = [
+	"agent/config.yml",
+	"agent/config.yaml",
+	"agent/settings.json",
+	"agent/models.yml",
+	"agent/models.yaml",
+	"agent/models.json",
+	"agent/keybindings.yml",
+	"agent/keybindings.yaml",
+	"agent/SYSTEM.md",
+	"agent/SYSTEM_TEMPLATE.md",
+	"agent/.env",
+	".env",
+	"marketplaces.json",
+];
+const CONFIG_DIRS = ["agent/skills", "agent/agents", "agent/commands", "agent/rules", "agent/prompts", "plugins"];
+/** 模型配置与已下载模型（只含全局用户数据）。超大权重不复制，改由还原时 omp 重新下载。 */
+const MODEL_FILES = [
+	"agent/models.db",
+	"agent/models.db-wal",
+	"agent/models.db-shm",
+	"agent/cache/models-catalog.bin",
+];
+const MODEL_DIRS = ["agent/cache/tiny-models"];
+
+const TEXT_EXTENSIONS: Record<string, true> = {
+	".yml": true,
+	".yaml": true,
+	".json": true,
+	".jsonc": true,
+	".toml": true,
+	".env": true,
+	".ini": true,
+	".conf": true,
+	".properties": true,
+};
+
+const SENSITIVE_KEYS: Record<string, true> = {
+	api_key: true,
+	apikey: true,
+	access_token: true,
+	refresh_token: true,
+	id_token: true,
+	auth_token: true,
+	token: true,
+	secret: true,
+	client_secret: true,
+	password: true,
+	passwd: true,
+	credential: true,
+	credentials: true,
+	authorization: true,
+	cookie: true,
+	private_key: true,
+	session_key: true,
+	oauth_token: true,
+};
+
+function normalizeKey(raw: string): string {
+	return raw
+		.replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+		.replace(/-/g, "_")
+		.toLowerCase();
+}
+
+function isSensitiveKey(key: string): boolean {
+	const normalized = normalizeKey(key);
+	if (SENSITIVE_KEYS[normalized]) return true;
+	return /(^|_)(api_?key|access_token|refresh_token|client_secret|private_key)($|_)/.test(normalized);
+}
+
+function isRedactableFile(rel: string): boolean {
+	const base = path.posix.basename(rel).toLowerCase();
+	if (base === ".env" || base.startsWith(".env.")) return true;
+	return TEXT_EXTENSIONS[path.posix.extname(rel).toLowerCase()] === true;
+}
+
+interface RedactResult {
+	text: string;
+	redacted: boolean;
+}
+
+function redactCredentialUrls(line: string): { line: string; changed: boolean } {
+	const next = line.replace(/(\bhttps?:\/\/)([^/\s:@]+):([^/\s@]+)@/g, `$1${PLACEHOLDER}@`);
+	return { line: next, changed: next !== line };
+}
+
+function redactText(text: string, envStyle: boolean): RedactResult {
+	let changed = false;
+	const lines = text.split("\n").map(line => {
+		if (envStyle) {
+			const env = /^(\s*(?:export\s+)?)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(.*)$/.exec(line);
+			if (env) {
+				const value = env[4]!.replace(/\r$/, "");
+				if (value !== "" && !value.includes(PLACEHOLDER)) {
+					changed = true;
+					return `${env[1]}${env[2]}${env[3]}${PLACEHOLDER}${line.endsWith("\r") ? "\r" : ""}`;
+				}
+				return line;
+			}
+		}
+		const colon = /^(\s*(?:-\s+)?)(["']?)([A-Za-z0-9_.-]+)\2(\s*:\s*)(.*)$/.exec(line);
+		if (colon) {
+			const [, lead, quote, key, sep, rest] = colon;
+			if (isSensitiveKey(key!)) {
+				const token = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^#,\s]+)(.*)$/.exec(rest!);
+				if (token) {
+					const value = token[1]!.replace(/^["']|["']$/g, "").trim();
+					const skip =
+						value === "" ||
+						value.includes(PLACEHOLDER) ||
+						/^(true|false|null|~|-?\d+(\.\d+)?)$/i.test(value) ||
+						value.startsWith("[") ||
+						value.startsWith("{");
+					if (!skip) {
+						changed = true;
+						return `${lead}${quote}${key}${quote}${sep}"${PLACEHOLDER}"${token[2] ?? ""}`;
+					}
+				}
+			}
+		}
+		const url = redactCredentialUrls(line);
+		if (url.changed) {
+			changed = true;
+			return url.line;
+		}
+		return line;
+	});
+	return { text: lines.join("\n"), redacted: changed };
+}
+
+/** 按缩进栈算每行的完整键路径（YAML/JSON：providers.<id>.apiKey；.env：变量名）。 */
+function computeLinePaths(lines: string[], envStyle: boolean): Array<string | null> {
+	if (envStyle) {
+		return lines.map(line => {
+			const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line);
+			return m ? `env:${m[1]}` : null;
+		});
+	}
+	const stack: Array<{ indent: number; key: string }> = [];
+	return lines.map(line => {
+		const m = /^(\s*)(?:-\s+)?["']?([A-Za-z0-9_.-]+)["']?\s*:/.exec(line);
+		if (!m) return null;
+		const indent = m[1]!.replace(/\t/g, "  ").length;
+		while (stack.length > 0 && stack[stack.length - 1]!.indent >= indent) stack.pop();
+		stack.push({ indent, key: m[2]! });
+		return stack.map(entry => entry.key).join(".");
+	});
+}
+
+function lineHasSecretValue(line: string, envStyle: boolean): boolean {
+	const body = envStyle ? line.slice(line.indexOf("=") + 1) : line.slice(line.indexOf(":") + 1);
+	const value = body
+		.replace(/\r$/, "")
+		.replace(/#.*$/, "")
+		.trim()
+		.replace(/^["']|["']$/g, "");
+	return value !== "" && !/^(null|~)$/i.test(value) && !value.includes(PLACEHOLDER);
+}
+
+/** 把脱敏文件写回原路径时，按完整键路径保留目标文件已存在的真实密钥行（不拿掩码覆盖，也不串到同名键）。 */
+function mergeSanitized(
+	sanitized: string,
+	existing: string | null,
+	envStyle: boolean,
+): { text: string; remaining: number; preserved: number } {
+	if (!existing) {
+		return { text: sanitized, remaining: sanitized.split(PLACEHOLDER).length - 1, preserved: 0 };
+	}
+	const safeLines = sanitized.split("\n");
+	const safePaths = computeLinePaths(safeLines, envStyle);
+	const oldLines = existing.split("\n");
+	const oldPaths = computeLinePaths(oldLines, envStyle);
+	const oldByPath = new Map<string, string[]>();
+	oldPaths.forEach((keyPath, index) => {
+		if (!keyPath) return;
+		const list = oldByPath.get(keyPath) ?? [];
+		list.push(oldLines[index]!);
+		oldByPath.set(keyPath, list);
+	});
+	const occurrence = new Map<string, number>();
+	let preserved = 0;
+	const merged = safeLines.map((line, index) => {
+		const keyPath = safePaths[index];
+		if (!keyPath) return line;
+		const occ = occurrence.get(keyPath) ?? 0;
+		occurrence.set(keyPath, occ + 1);
+		if (!line.includes(PLACEHOLDER)) return line;
+		const candidate = oldByPath.get(keyPath)?.[occ];
+		if (candidate !== undefined && lineHasSecretValue(candidate, envStyle)) {
+			preserved++;
+			return candidate;
+		}
+		return line;
+	});
+	const text = merged.join("\n");
+	return { text, remaining: text.split(PLACEHOLDER).length - 1, preserved };
+}
+
+function modelHintFor(rel: string): string {
+	if (/smollm/i.test(rel)) return "smollm";
+	if (/liquidai|lfm2\.5-230m/i.test(rel)) return "lfm2.5-230m";
+	return "all";
+}
+
+interface FileEntry {
+	path: string;
+	category: "config" | "models";
+	size: number;
+	stored: "files" | "skipped-large" | "skipped-symlink";
+	sha256?: string;
+	redacted?: boolean;
+	modelHint?: string;
+}
+
+interface SourceSummary {
+	path: string;
+	kind: "file" | "dir";
+	files: number;
+	bytes: number;
+}
+
+interface Manifest {
+	schemaVersion: 1;
+	tool: "omp-config-backup";
+	createdAt: string;
+	name: string;
+	ompHome: string;
+	categories: string[];
+	maxFileMb: number;
+	sources: SourceSummary[];
+	skippedLarge: Array<{ path: string; size: number; modelHint: string }>;
+	redactedFiles: string[];
+	fileCount: number;
+	totalBytes: number;
+	notes: string[];
+}
+
+function walkDir(absDir: string, relDir: string, cb: (abs: string, rel: string) => void): number {
+	let files = 0;
+	for (const dirent of fs.readdirSync(absDir, { withFileTypes: true })) {
+		const abs = path.join(absDir, dirent.name);
+		const rel = path.posix.join(relDir, dirent.name);
+		if (dirent.isSymbolicLink()) continue;
+		if (dirent.isDirectory()) {
+			files += walkDir(abs, rel, cb);
+		} else if (dirent.isFile()) {
+			cb(abs, rel);
+			files++;
+		}
+	}
+	return files;
+}
+
+function parseFlags(args: string[]): Record<string, string | boolean> {
+	const flags: Record<string, string | boolean> = {};
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]!;
+		if (!arg.startsWith("--")) continue;
+		const eq = arg.indexOf("=");
+		if (eq >= 0) {
+			flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+			continue;
+		}
+		const next = args[i + 1];
+		if (arg === "--name" || arg === "--home" || arg === "--max-file-mb" || arg === "--omp-bin") {
+			if (!next || next.startsWith("--")) fail(`${arg} 需要一个参数`, 2);
+			flags[arg.slice(2)] = next;
+			i++;
+		} else {
+			flags[arg.slice(2)] = true;
+		}
+	}
+	return flags;
+}
+
+function fail(message: string, code = 1): never {
+	console.error(`错误：${message}`);
+	process.exit(code);
+}
+
+function timestampName(now = new Date()): string {
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+}
+
+function resolveHome(flags: Record<string, string | boolean>): string {
+	const value = typeof flags.home === "string" ? flags.home : (process.env.OMP_HOME ?? path.join(os.homedir(), ".omp"));
+	return path.resolve(value);
+}
+
+function resolveMaxBytes(flags: Record<string, string | boolean>): number {
+	const raw = typeof flags["max-file-mb"] === "string" ? Number(flags["max-file-mb"]) : DEFAULT_MAX_FILE_MB;
+	if (!Number.isFinite(raw) || raw <= 0) fail("--max-file-mb 需要正数", 2);
+	return Math.floor(raw * 1024 * 1024);
+}
+
+function backup(args: string[]): void {
+	const flags = parseFlags(args);
+	const home = resolveHome(flags);
+	if (!fs.existsSync(home) || !fs.statSync(home).isDirectory()) fail(`未找到 omp 全局目录：${home}（可用 --home 指定）`);
+	const maxBytes = resolveMaxBytes(flags);
+	const includeModels = !flags["no-models"];
+	const name = `${timestampName()}${typeof flags.name === "string" ? `-${flags.name.replace(/[^A-Za-z0-9_.-]/g, "_")}` : ""}`;
+	const backupDir = path.join(BACKUP_ROOT, name);
+	if (fs.existsSync(backupDir)) fail(`备份目录已存在：${backupDir}`);
+	const filesDir = path.join(backupDir, "files");
+	fs.mkdirSync(filesDir, { recursive: true });
+
+	const categories = includeModels ? ["config", "models"] : ["config"];
+	const entries: FileEntry[] = [];
+	const secrets: Record<string, string> = {};
+	const sources: SourceSummary[] = [];
+	const skippedLarge: Array<{ path: string; size: number; modelHint: string }> = [];
+	let totalBytes = 0;
+	let fileCount = 0;
+
+	const processFile = (abs: string, rel: string, category: "config" | "models") => {
+		const stat = fs.statSync(abs);
+		const size = stat.size;
+		if (size > maxBytes) {
+			skippedLarge.push({ path: rel, size, modelHint: modelHintFor(rel) });
+			entries.push({ path: rel, category, size, stored: "skipped-large", modelHint: modelHintFor(rel) });
+			return;
+		}
+		const raw = fs.readFileSync(abs);
+		const dest = path.join(filesDir, rel);
+		fs.mkdirSync(path.dirname(dest), { recursive: true });
+		let redacted = false;
+		if (isRedactableFile(rel) && size < 4 * 1024 * 1024) {
+			const text = raw.toString("utf8");
+			const base = path.posix.basename(rel).toLowerCase();
+			const result = redactText(text, base === ".env" || base.startsWith(".env."));
+			if (result.redacted) {
+				redacted = true;
+				secrets[rel] = text;
+				fs.writeFileSync(dest, result.text, "utf8");
+			} else {
+				fs.writeFileSync(dest, raw);
+			}
+		} else {
+			fs.writeFileSync(dest, raw);
+		}
+		entries.push({
+			path: rel,
+			category,
+			size,
+			stored: "files",
+			sha256: crypto.createHash("sha256").update(raw).digest("hex"),
+			redacted: redacted || undefined,
+		});
+		fileCount++;
+		totalBytes += size;
+	};
+
+	const collect = (rel: string, category: "config" | "models") => {
+		const abs = path.join(home, rel);
+		let stat: fs.Stats;
+		try {
+			stat = fs.lstatSync(abs);
+		} catch {
+			return;
+		}
+		if (stat.isSymbolicLink()) {
+			entries.push({ path: rel, category, size: 0, stored: "skipped-symlink" });
+			return;
+		}
+		if (stat.isFile()) {
+			processFile(abs, rel, category);
+			sources.push({ path: rel, kind: "file", files: 1, bytes: stat.size });
+			return;
+		}
+		if (!stat.isDirectory()) return;
+		let dirBytes = 0;
+		let dirFiles = 0;
+		const walk = (dirAbs: string, dirRel: string) => {
+			for (const dirent of fs.readdirSync(dirAbs, { withFileTypes: true })) {
+				const childAbs = path.join(dirAbs, dirent.name);
+				const childRel = path.posix.join(dirRel, dirent.name);
+				if (dirent.isSymbolicLink()) continue;
+				if (dirent.isDirectory()) {
+					walk(childAbs, childRel);
+				} else if (dirent.isFile()) {
+					const s = fs.statSync(childAbs);
+					dirBytes += s.size;
+					dirFiles++;
+					processFile(childAbs, childRel, category);
+				}
+			}
+		};
+		walk(abs, rel);
+		sources.push({ path: rel, kind: "dir", files: dirFiles, bytes: dirBytes });
+	};
+
+	for (const rel of CONFIG_FILES) collect(rel, "config");
+	for (const rel of CONFIG_DIRS) collect(rel, "config");
+	if (includeModels) {
+		for (const rel of MODEL_FILES) collect(rel, "models");
+		for (const rel of MODEL_DIRS) collect(rel, "models");
+	}
+
+	const manifest: Manifest = {
+		schemaVersion: 1,
+		tool: "omp-config-backup",
+		createdAt: new Date().toISOString(),
+		name,
+		ompHome: home,
+		categories,
+		maxFileMb: Math.floor(maxBytes / 1024 / 1024),
+		sources,
+		skippedLarge,
+		redactedFiles: Object.keys(secrets).map(rel => rel),
+		fileCount,
+		totalBytes,
+		notes: [
+			"仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp 与会话历史。",
+			"文本配置中的 apiKey/token/secret/password 等字段已脱敏为 " + PLACEHOLDER + "；原始值只存于本地 secrets.local.json（已 gitignore）。",
+			`超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 的模型权重未复制，记录在 skippedLarge，还原时由 omp 重新下载。`,
+		],
+	};
+	if (Object.keys(secrets).length > 0) {
+		fs.writeFileSync(path.join(backupDir, "secrets.local.json"), JSON.stringify(secrets, null, 2), "utf8");
+	}
+	fs.writeFileSync(path.join(backupDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+	console.log(`备份完成：${backupDir}`);
+	console.log(`  文件 ${fileCount} 个（${(totalBytes / 1024 / 1024).toFixed(1)} MiB）；脱敏 ${manifest.redactedFiles.length} 个；跳过大文件 ${skippedLarge.length} 个`);
+	if (manifest.redactedFiles.length > 0) console.log(`  原始密钥已存本地 ${path.join(backupDir, "secrets.local.json")}（不提交 git）`);
+	if (skippedLarge.length > 0) console.log(`  大文件将在还原时下载：${skippedLarge.map(f => `${f.path} (${f.modelHint})`).join(", ")}`);
+}
+
+function findOmpBin(flags: Record<string, string | boolean>): string | null {
+	const explicit = typeof flags["omp-bin"] === "string" ? flags["omp-bin"] : process.env.OMP_BIN;
+	if (explicit && fs.existsSync(explicit)) return explicit;
+	const found = Bun.which("omp");
+	if (found) return found;
+	const win = path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local"), "omp", "omp.exe");
+	if (fs.existsSync(win)) return win;
+	return null;
+}
+
+function runDownload(flags: Record<string, string | boolean>, hints: string[]): void {
+	const unique = [...new Set(hints)];
+	const omp = findOmpBin(flags);
+	if (!omp) {
+		console.warn(`未找到 omp 可执行文件；请手动运行：omp tiny-models download ${unique.join(" / ")}`.replace(/ \/ /g, " && omp tiny-models download "));
+		return;
+	}
+	for (const hint of unique) {
+		const target = hint === "all" ? "all" : hint;
+		console.log(`还原模型：${omp} tiny-models download ${target}`);
+		const proc = Bun.spawnSync([omp, "tiny-models", "download", target], { stdout: "inherit", stderr: "inherit" });
+		if (proc.exitCode !== 0) {
+			console.warn(`模型下载失败（${hint}，退出码 ${proc.exitCode}）；可稍后手动重试：omp tiny-models download ${target}`);
+		}
+	}
+}
+
+function restore(args: string[]): void {
+	const positional: string[] = [];
+	const flagArgs: string[] = [];
+	for (let i = 0; i < args.length; i++) {
+		const arg = args[i]!;
+		if (arg.startsWith("--")) {
+			flagArgs.push(arg);
+			if ((arg === "--home" || arg === "--omp-bin") && args[i + 1] && !args[i + 1]!.startsWith("--")) {
+				flagArgs.push(args[++i]!);
+			}
+		} else {
+			positional.push(arg);
+		}
+	}
+	const flags = parseFlags(flagArgs);
+	const target = positional[0];
+	if (!target) fail("restore 需要 <备份名|备份目录>", 2);
+	const backupDir = fs.existsSync(target) ? path.resolve(target) : path.join(BACKUP_ROOT, target);
+	if (!fs.existsSync(backupDir) || !fs.statSync(backupDir).isDirectory()) fail(`备份不存在：${backupDir}`, 2);
+	const manifestPath = path.join(backupDir, "manifest.json");
+	const manifest: Manifest | null = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, "utf8")) : null;
+	const filesDir = path.join(backupDir, "files");
+	if (!fs.existsSync(filesDir)) fail(`备份缺少 files/ 目录：${backupDir}`);
+	const home = resolveHome(flags);
+	const dryRun = Boolean(flags["dry-run"]);
+	if (!dryRun && !flags.yes) fail("还原会覆盖当前全局配置，请加 --yes 确认（或用 --dry-run 预演）", 2);
+
+	let secrets: Record<string, string> = {};
+	const secretsPath = path.join(backupDir, "secrets.local.json");
+	if (!flags["no-secrets"] && fs.existsSync(secretsPath)) {
+		secrets = JSON.parse(fs.readFileSync(secretsPath, "utf8"));
+	}
+
+	const files: string[] = [];
+	walkDir(filesDir, "", (_abs, rel) => files.push(rel));
+	files.sort();
+	let written = 0;
+	let preservedSecretLines = 0;
+	let remainingPlaceholders = 0;
+	const placeholderFiles: string[] = [];
+
+	for (const rel of files) {
+		const src = path.join(filesDir, rel);
+		const dest = path.join(home, rel);
+		const raw = fs.readFileSync(src);
+		let content: Uint8Array | string = raw;
+		let mergedNote = "";
+		if (secrets[rel] !== undefined) {
+			content = secrets[rel]!;
+			mergedNote = "（使用本地 secrets.local.json 原始密钥）";
+		} else if (isRedactableFile(rel) && raw.includes(PLACEHOLDER)) {
+			const sanitized = raw.toString("utf8");
+			const existing = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null;
+			const base = path.posix.basename(rel).toLowerCase();
+			const merged = mergeSanitized(sanitized, existing, base === ".env" || base.startsWith(".env."));
+			content = merged.text;
+			preservedSecretLines += merged.preserved;
+			if (merged.remaining > 0) {
+				remainingPlaceholders += merged.remaining;
+				placeholderFiles.push(rel);
+			}
+		}
+		if (dryRun) {
+			console.log(`[dry-run] 写入 ${rel} → ${dest}${mergedNote}`);
+			continue;
+		}
+		fs.mkdirSync(path.dirname(dest), { recursive: true });
+		fs.writeFileSync(dest, content);
+		written++;
+	}
+
+	if (dryRun) {
+		if (manifest?.skippedLarge.length) {
+			console.log(`[dry-run] 将下载模型：${[...new Set(manifest.skippedLarge.map(f => f.modelHint))].join(", ")}`);
+		}
+		return;
+	}
+	console.log(`还原完成：写入 ${written} 个文件 → ${home}`);
+	if (preservedSecretLines > 0) console.log(`  保留目标中已有密钥值 ${preservedSecretLines} 处（未用掩码覆盖）`);
+	if (remainingPlaceholders > 0) {
+		console.warn(`  仍有 ${remainingPlaceholders} 处脱敏占位符（${PLACEHOLDER}）未填充，涉及：${[...new Set(placeholderFiles)].join(", ")}`);
+		console.warn("  请在 omp 中补填对应 apiKey/token，或从备份来源机器复制 secrets.local.json 后重跑 restore --yes");
+	}
+	if (manifest?.skippedLarge.length && !flags["no-download"]) {
+		runDownload(flags, manifest.skippedLarge.map(f => f.modelHint));
+	}
+}
+
+function list(): void {
+	if (!fs.existsSync(BACKUP_ROOT)) {
+		console.log("暂无备份（backups/ 不存在）");
+		return;
+	}
+	const dirs = fs
+		.readdirSync(BACKUP_ROOT, { withFileTypes: true })
+		.filter(d => d.isDirectory())
+		.map(d => d.name)
+		.sort();
+	if (dirs.length === 0) {
+		console.log("暂无备份");
+		return;
+	}
+	for (const name of dirs) {
+		const manifestPath = path.join(BACKUP_ROOT, name, "manifest.json");
+		if (!fs.existsSync(manifestPath)) {
+			console.log(`${name}  (缺少 manifest.json)`);
+			continue;
+		}
+		const m: Manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+		console.log(
+			`${name}  ${m.createdAt ?? ""}  ${m.fileCount} 文件 / ${(m.totalBytes / 1024 / 1024).toFixed(1)} MiB  ` +
+				`分类[${(m.categories ?? []).join(",")}]  脱敏 ${m.redactedFiles?.length ?? 0}  待下载 ${m.skippedLarge?.length ?? 0}`,
+		);
+	}
+}
+
+function main(): void {
+	const [cmd, ...rest] = process.argv.slice(2);
+	if (cmd === "backup") return backup(rest);
+	if (cmd === "restore") return restore(rest);
+	if (cmd === "list") return list();
+	console.error("用法：\n  bun backup.ts backup [--name <label>] [--no-models] [--home <omp-home>] [--max-file-mb <n>]\n  bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]\n  bun backup.ts list");
+	process.exit(cmd ? 2 : 0);
+}
+
+if (import.meta.main) main();

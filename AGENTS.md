@@ -1,0 +1,97 @@
+# Repository Guidelines
+
+## Project Overview
+
+`omp-zh` 是 [oh-my-pi](https://github.com/can1357/oh-my-pi)（`omp` CLI）的**源码级汉化流水线**。它不做运行时 i18n：用持久化词典 + AST codemod 直接改写上游 TypeScript/TSX 源码与测试断言中的界面文案。上游源码由流水线同步到被忽略的 `target/`，本仓库只保存汉化资产、配置、脚本、测试与产物；上游更新后按同一词典重放 `apply` 即可迁移，冲突面接近零。
+
+项目根目录即本仓库根（`zh-cn/`），不依赖上层目录。
+
+## Architecture & Data Flow
+
+```text
+prepare(同步 target/ + patch-target 补丁)
+  → extract(扫 scope 提取候选 → artifacts/candidates.json)
+  → translate(生成待翻队列 / --merge 回填 / --since 差分新文案)
+  → apply(词典命中的原文按 AST span 原位替换 target 源码与 testSync 断言，oxfmt 归一)
+  → verify(残留英文扫描 + 占位符守恒，--strict 门禁)
+  → test → build(上游 build → dist/omp-zh.exe) → install(热换 %LOCALAPPDATA%\omp\omp.exe)
+```
+
+- **推荐主流程 `adapt`**：同步源码并打印变更审查报告 → 合并 `dict/translations.json` → 生成差分新文案队列 `artifacts/new-strings.json`；队列非零即停下等会话内翻译，归零后自动 apply → verify → test → build → install。
+- 子脚本通过环境变量 `OMP_SOURCE_ROOT` 指向 `target/`；所有 git 操作用 `git -C target` + 代理（`--proxy` > `OMP_PROXY` > `HTTPS_PROXY` > 默认 `http://127.0.0.1:10808`，`none` 表示直连）。
+- 上游基线记录在 `artifacts/last-sync.txt`（`prepare` 写入），`verify` 默认以 `git merge-base HEAD main` 为占位符守恒基线（可用 `--base` 覆盖），`adapt` 以该标记做差分队列。
+- 词典之外的显示层补丁由 `scripts/patch-target.ts` 与 `config/dynamic-patches.json` 承担（设置分组中文映射、verbatim 模板替换），均在 `prepare` 后自动/幂等应用。
+
+## Key Directories
+
+| 路径 | 作用 |
+|---|---|
+| `run.ts` | 唯一总入口：`prepare/diff/patch/extract/translate/apply/verify/all/auto/adapt/test/build/install/status` 分发 |
+| `scripts/` | 流水线阶段脚本：`extract.ts`（共享库 + 候选提取）、`translate.ts`、`apply.ts`、`verify.ts`、`patch-target.ts` |
+| `config/pipeline.json` | 唯一流水线配置：`scope`（翻译面）、`testSync`（断言同步测试面）、`exempt`（残留扫描豁免正则） |
+| `config/dynamic-patches.json` | 词典覆盖不了的 verbatim 源码补丁规则 `{file, rules:[{from,to}]}` |
+| `dict/dict.json` | 主词典：`entries` 全局 `en→zh`、`overrides`（`文件路径::英文`→中文，按文件覆盖歧义）、`glossary` 术语表 |
+| `dict/translations.json` | 会话内翻译回填用的扁平 `{en: zh}` 文件，由 `translate --merge` 合并进词典 |
+| `test/pipeline.test.ts` | 唯一自测文件（纯函数 + CLI 黑盒） |
+| `docs/PLAN.md` | 汉化方案、白/黑名单、架构决策与批次记录 |
+| `.claude/skills/omp-adapt/` | 上游更新适配流程（会话内翻译）的项目 skill |
+| `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
+| `backups/` | 全局配置备份目录，每次备份独立子目录 `<时间戳>/`；文本配置脱敏后入库，`secrets.local.json` 为本地忽略项，超大模型权重不备份（还原时由 `omp tiny-models download` 重新下载） |
+| `target/` | 上游浅克隆（gitignore，由 `prepare` 维护；`OMP_SOURCE_ROOT` 可覆盖） |
+| `artifacts/` | 流水线快照（gitignore：`last-sync.txt`、`candidates.json`、`pending.json`、`new-strings.json`） |
+| `dist/` | 构建产物 `omp-zh.exe`（gitignore） |
+| `run.bat` | Windows 启动器（无参中文菜单；带参直通 `bun run.ts %*`） |
+
+## Development Commands
+
+在项目根目录执行（运行时为 Bun，`bun` 需在 PATH；`run.bat` 自带 bun 发现链）：
+
+```bash
+bun install                          # 安装两个 devDependency（@babel/parser、oxfmt）
+bun run.ts prepare                   # 同步上游 can1357/oh-my-pi@main 到 target/，打补丁并写 last-sync.txt
+bun run.ts adapt                     # 推荐：同步→审查→合并词典→差分队列；未翻完停下等翻译
+bun run.ts extract                   # 提取候选 → artifacts/candidates.json
+bun run.ts translate --merge dict/translations.json
+bun run.ts apply [--no-fmt]          # 按词典改写 target 源码与 testSync 断言（幂等）
+bun run.ts verify [--strict] [--base <ref>]
+bun run.ts test                      # bun test test/pipeline.test.ts
+bun run.ts build [--desktop]         # 产出 dist/omp-zh.exe（--desktop 复制到 OMP_DESKTOP_DIR/默认桌面）
+bun run.ts install                   # 热换 %LOCALAPPDATA%\omp\omp.exe（OMP_INSTALL_DIR 可覆盖）
+bun run.ts all | auto | diff | patch | status
+```
+
+常用环境变量：`OMP_SOURCE_ROOT`、`OMP_PROXY`、`OMP_DESKTOP_DIR`、`OMP_INSTALL_DIR`、`OMP_NO_PAUSE`（run.bat）。缺失 `target/` 时除 `prepare` 外的阶段会直接报错退出。
+
+## Code Conventions & Common Patterns
+
+- **TypeScript ESM + Bun**：脚本以 `#!/usr/bin/env bun` 开头，用 `Bun.spawn`/`Bun.file`/顶层 `await`；格式化跟随上游 `target/.oxfmtrc.json`（`apply.ts` 调 `bunx oxfmt`，tab 缩进/双引号/分号）。
+- **词典是唯一闸门**：`extract` 只产候选，不决定翻译；`apply` 只替换词典命中项（`overrides` 优先于 `entries`）。重跑 `apply` 必须幂等（`text === out` 跳过）；遇到 span 失配不要复用旧 candidates，必须重新解析目标文件。
+- **占位符守恒**：`${...}`、`%`、数字/插值结构多重集必须一致；`translate --merge` 与 `verify` 都做该检查，违例整批拒绝。
+- **翻译边界**：`src/prompts/**`（面向模型）、协议/枚举/配置键/命令名/正则/路径/URL/事件名不翻；`config/pipeline.json` 的 `exempt` 仅豁免残留扫描；显示层保留或同词多义写进 `dict.json` 的 `overrides`。
+- **测试断言同步**：`testSync` 里的 `expect(...)` 字符串实参及 `===`/`!==`/`includes`/`startsWith` 联动只随词典同步改期望值，不改 fixture 输入数据。
+- **退出码契约**：`0` 成功，`1` 逻辑失败/违例/校验不通过，`2` 用法或 IO 错误。
+- **错误处理**：脚本失败用 `fail()` / `process.exit(1)` 并输出中文原因；上游结构变化导致的锚点缺失抛明确错误（如 `patch-target.ts`）。
+
+## Important Files
+
+- 入口与编排：`run.ts`（`prepare`、`adapt`、`pipelineTail`、`build`、`install`）。
+- 共享提取库：`scripts/extract.ts`（`extractFromText`、`dictLookup`、`looksLikeProse`、`placeholders`、`placeholderConservationViolation`、`loadConfig`、`loadDict`）。
+- 改写与校验：`scripts/apply.ts`（`spliceCandidates`、`testSyncCandidates`）、`scripts/verify.ts`、`scripts/translate.ts`。
+- 补丁层：`scripts/patch-target.ts`、`config/dynamic-patches.json`。
+- 配置与词典：`config/pipeline.json`、`dict/dict.json`、`dict/translations.json`。
+- Skill 文档：`.claude/skills/omp-adapt/SKILL.md`、`.claude/skills/omp-config-backup/SKILL.md`。
+
+## Runtime/Tooling Preferences
+
+- 运行时：**Bun**（`bun.lock` 为 lockfileVersion 2；无 `engines`/无 `bunfig.toml`，不钉死版本）。不要引入 Node-only 脚本。
+- 依赖极少：仅 `@babel/parser`（AST 解析）与 `oxfmt`（格式化）两个 devDependency；新增依赖前先确认能用 Bun 内置 API 解决。
+- 上游源码构建由 `target/` 内 `bun --cwd=packages/coding-agent run build` 完成（Bun compile）；产物再拷贝/热换，不在本仓库重实现构建。
+- 平台：主要面向 Windows（`%LOCALAPPDATA%`、`run.bat`），路径统一用 `node:path` 处理。
+
+## Testing & QA
+
+- 命令：`bun run.ts test`（等价 `bun test test/pipeline.test.ts`）；定向 `bun test test/pipeline.test.ts -t "<分组>"`。
+- 覆盖：4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约）。
+- 黑盒前提：`target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`；夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典。
+- 输出契约依赖：`apply` 幂等输出含 `idempotent`；`verify` 输出 `placeholder conservation: N violations`；`translate --merge` 违例输出 `拒绝回填`。改这些文案时同步更新测试。
+- 发布前手动验证：`bun run.ts verify --strict`、`bun run.ts test`、`bun run.ts build`（或 `adapt`）。`run.ts` 编排、`patch-target.ts`、`dynamic-patches.json` 与构建步骤目前无自动化测试覆盖。

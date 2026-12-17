@@ -1,0 +1,19 @@
+{
+  "name": "dev-zcode-plugins",
+  "owner": {
+    "name": "coderstory"
+  },
+  "description": "DevFlow 开发体系（claude code 市场清单；与仓库根 marketplace.json 同步升版）",
+  "plugins": [
+    {
+      "name": "devflow",
+      "source": "./devflow",
+      "version": "0.49.18",
+      "description": "全链路 AI 开发体系：8 角色子代理（含 UI/UX 设计师）+ 14 skill（ask 入口含 PRD / 技术方案卡 / 快速原型轨道，consolidate 总结会含日终收敛，devflow-ops 装机 / 运维 / 发版仅用户明说才跑，update-plugins 全量更新仅手动，pool-usage 池台账，audit 多角色并发审计，dispatch 派发，handoff 交接，rs-invoice-template 发票模板，4 验证类：backend-e2e / web-verify / web-e2e-patches / e2e-ops 四端原子操作）+ 三池 MCP 台账与文档台账（流程卡入 sqlite 不再产 md）+ 子任务白名单 hook，流程含原子分批派发、双登记与 QA 验收双轴",
+      "author": {
+        "name": "coderstory"
+      },
+      "category": "developer-tools"
+    }
+  ]
+}

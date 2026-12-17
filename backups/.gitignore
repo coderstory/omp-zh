@@ -1,0 +1,2 @@
+# 每个备份目录内由本机生成的原始密钥（含真实 apiKey/token），只留本地，禁止提交/推送
+*/secrets.local.json

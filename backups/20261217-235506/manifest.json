@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "tool": "omp-config-backup",
+  "createdAt": "2026-12-17T15:55:06.539Z",
+  "name": "20261217-235506",
+  "ompHome": "C:\\Users\\Administrator\\.omp",
+  "categories": [
+    "config",
+    "models"
+  ],
+  "maxFileMb": 95,
+  "sources": [
+    {
+      "path": "agent/config.yml",
+      "kind": "file",
+      "files": 1,
+      "bytes": 2724
+    },
+    {
+      "path": "agent/settings.json",
+      "kind": "file",
+      "files": 1,
+      "bytes": 68
+    },
+    {
+      "path": "agent/models.yml",
+      "kind": "file",
+      "files": 1,
+      "bytes": 1086
+    },
+    {
+      "path": "marketplaces.json",
+      "kind": "file",
+      "files": 1,
+      "bytes": 382
+    },
+    {
+      "path": "plugins",
+      "kind": "dir",
+      "files": 3,
+      "bytes": 1253
+    },
+    {
+      "path": "agent/models.db",
+      "kind": "file",
+      "files": 1,
+      "bytes": 16887808
+    },
+    {
+      "path": "agent/models.db-wal",
+      "kind": "file",
+      "files": 1,
+      "bytes": 41232
+    },
+    {
+      "path": "agent/models.db-shm",
+      "kind": "file",
+      "files": 1,
+      "bytes": 32768
+    },
+    {
+      "path": "agent/cache/models-catalog.bin",
+      "kind": "file",
+      "files": 1,
+      "bytes": 245092
+    },
+    {
+      "path": "agent/cache/tiny-models",
+      "kind": "dir",
+      "files": 11,
+      "bytes": 362927071
+    }
+  ],
+  "skippedLarge": [
+    {
+      "path": "agent/cache/tiny-models/LiquidAI/LFM2.5-230M-ONNX/onnx/model_q4.onnx_data",
+      "size": 211111936,
+      "modelHint": "lfm2.5-230m"
+    },
+    {
+      "path": "agent/cache/tiny-models/predict/HuggingFaceTB--SmolLM2-135M/SmolLM2-135M.Q8_0.gguf",
+      "size": 144810464,
+      "modelHint": "smollm"
+    }
+  ],
+  "redactedFiles": [
+    "agent/models.yml"
+  ],
+  "fileCount": 20,
+  "totalBytes": 24217084,
+  "notes": [
+    "仅包含全局 ~/.omp 配置与模型缓存；不含项目级 .omp 与会话历史。",
+    "文本配置中的 apiKey/token/secret/password 等字段已脱敏为 __OMP_BACKUP_REDACTED__；原始值只存于本地 secrets.local.json（已 gitignore）。",
+    "超过 95 MiB 的模型权重未复制，记录在 skippedLarge，还原时由 omp 重新下载。"
+  ]
+}
