@@ -42,6 +42,7 @@ prepare(同步 target/ + patch-target 补丁)
 | `test/each-fixture.test.ts` | it.each 末列断言判定回归（fixture 输入列禁同步 / toThrow 断言列随词典同步，bug#28） |
 | `test/oxfmt-stderr.test.ts` | oxfmt 整批被 ignore 时 stderr 显式解码与跳过分支回归（bug#50） |
 | `test/template-quasi.test.ts` | pushTemplateQuasis 多段契约（末段/中段整段命中替换、后续段子串不替换、配置夹具跳过、转义段跳过、幂等，bug#46） |
+| `test/thinking-filter.test.ts` | 思考套话过滤回归（「诉求」变体漏判、套话后实质句保留、既有变体滤空、实质内容防误杀，bug#53） |
 | `docs/PLAN.md` | 汉化方案、白/黑名单、架构决策与批次记录 |
 | `.claude/skills/omp-adapt/` | 上游更新适配流程（会话内翻译）的项目 skill |
 | `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
@@ -63,7 +64,7 @@ bun run.ts extract                   # 提取候选 → artifacts/candidates.jso
 bun run.ts translate --merge dict/translations.json
 bun run.ts apply [--no-fmt]          # 按词典改写 target 源码与 testSync 断言（幂等）
 bun run.ts verify [--strict] [--base <ref>]
-bun run.ts test                      # bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts test/config-fixture.test.ts test/each-fixture.test.ts test/oxfmt-stderr.test.ts
+bun run.ts test                      # bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts test/config-fixture.test.ts test/each-fixture.test.ts test/oxfmt-stderr.test.ts test/template-quasi.test.ts test/thinking-filter.test.ts
 bun run.ts build [--desktop]         # 产出 dist/omp-zh.exe（--desktop 复制到 OMP_DESKTOP_DIR/默认桌面）
 bun run.ts install                   # 热换 %LOCALAPPDATA%\omp\omp.exe（OMP_INSTALL_DIR 可覆盖）
 bun run.ts all | auto | diff | patch | status
@@ -99,8 +100,8 @@ bun run.ts all | auto | diff | patch | status
 
 ## Testing & QA
 
-- 命令：`bun run.ts test`（runTests 从 `package.json` 的 `scripts.test` 解析文件列表，单一来源；现为九文件 52 条：pipeline / config-backup / lib / git-batch / apply-perf / config-fixture / each-fixture / template-quasi / oxfmt-stderr）；`bun run test` 走 package.json 同款脚本；定向 `bun test test/pipeline.test.ts -t "<分组>"`；`bun run.ts test <额外文件/参数>` 会把参数原样透传追加到默认文件之后（如 `bun run.ts test test/lib.test.ts` 仍跑全部用例，lib 文件被重复列出）。新增测试文件只需接 `package.json` 与本文档，禁改 runTests 硬编码。
-- 覆盖：`pipeline.test.ts` 4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约，含 `--base` 未知引用退 2）；`config-backup.test.ts` 7 个黑盒用例（`backup.ts` 默认跳过模型/供应商文件、config.yml 键级保留含备份缺键追加、dry-run 不写盘、`--include-models` 整覆盖对照、跨机元数据守卫与 `--force-meta`、同机不触发、backup 默认排除模型/`--include-models` 才纳入），夹具落系统临时目录（`OMP_BACKUP_ROOT` 隔离备份输出），不触碰真实 `~/.omp` 与 `backups/`；`lib.test.ts` 12 条共享库单测（SpanSet 4 / LineIndex 2 / walkFiles 3 / writeAtomic 1 / loadLexicon 2），以老实现为参照逐条对抛，锁住 SpanSet 重叠区间漏判与 walkFiles 顺序漂移两类真回归；`git-batch.test.ts` 3 条锁 readGitTexts 契约（顺序对齐、按 size 切片、缺失 undefined、git 失败抛错）；`apply-perf.test.ts` 1 条锁 AppliedKeys.addKey 无条件并入 override-only 键且插入序不变；`config-fixture.test.ts` 2 条锁 isConfigFixtureText 双向（YAML 夹具跳过 / 单行文案仍替换）；`each-fixture.test.ts` 1 条锁 it.each fixture 输入列禁同步、断言列随词典同步；`template-quasi.test.ts` 8 条锁多段模板行为（末段/中段整段命中、后续段子串不替换、配置夹具与转义段跳过、插值保留、幂等）；`oxfmt-stderr.test.ts` 3 条锁 stderr 解码（Buffer/Uint8Array/string 三形态，hook 超时已显式 60s 防并发抖动）。
+- 命令：`bun run.ts test`（runTests 从 `package.json` 的 `scripts.test` 解析文件列表，单一来源；现为十文件 56 条：pipeline / config-backup / lib / git-batch / apply-perf / config-fixture / each-fixture / template-quasi / oxfmt-stderr / thinking-filter）；`bun run test` 走 package.json 同款脚本；定向 `bun test test/pipeline.test.ts -t "<分组>"`；`bun run.ts test <额外文件/参数>` 会把参数原样透传追加到默认文件之后（如 `bun run.ts test test/lib.test.ts` 仍跑全部用例，lib 文件被重复列出）。新增测试文件只需接 `package.json` 与本文档，禁改 runTests 硬编码。
+- 覆盖：`pipeline.test.ts` 4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约，含 `--base` 未知引用退 2）；`config-backup.test.ts` 7 个黑盒用例（`backup.ts` 默认跳过模型/供应商文件、config.yml 键级保留含备份缺键追加、dry-run 不写盘、`--include-models` 整覆盖对照、跨机元数据守卫与 `--force-meta`、同机不触发、backup 默认排除模型/`--include-models` 才纳入），夹具落系统临时目录（`OMP_BACKUP_ROOT` 隔离备份输出），不触碰真实 `~/.omp` 与 `backups/`；`lib.test.ts` 12 条共享库单测（SpanSet 4 / LineIndex 2 / walkFiles 3 / writeAtomic 1 / loadLexicon 2），以老实现为参照逐条对抛，锁住 SpanSet 重叠区间漏判与 walkFiles 顺序漂移两类真回归；`git-batch.test.ts` 3 条锁 readGitTexts 契约（顺序对齐、按 size 切片、缺失 undefined、git 失败抛错）；`apply-perf.test.ts` 1 条锁 AppliedKeys.addKey 无条件并入 override-only 键且插入序不变；`config-fixture.test.ts` 2 条锁 isConfigFixtureText 双向（YAML 夹具跳过 / 单行文案仍替换）；`each-fixture.test.ts` 1 条锁 it.each fixture 输入列禁同步、断言列随词典同步；`template-quasi.test.ts` 8 条锁多段模板行为（末段/中段整段命中、后续段子串不替换、配置夹具与转义段跳过、插值保留、幂等）；`oxfmt-stderr.test.ts` 3 条锁 stderr 解码（Buffer/Uint8Array/string 三形态，hook 超时已显式 60s 防并发抖动）；`thinking-filter.test.ts` 4 条锁思考套话过滤（「诉求」变体漏判回归、套话后实质句保留、既有变体滤空、实质内容防误杀；从 patch-target.ts 提取代码段隔离执行，不依赖 target）。
 - 黑盒前提：`pipeline.test.ts` 需 `target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`，夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典；`config-backup.test.ts` 无 target 依赖，独立 home + 备份目录均在临时目录；`lib.test.ts` 无 target 依赖，fixture 落系统临时目录，用后即删。
 - 输出契约依赖：`apply` 幂等输出含 `idempotent`；`verify` 输出 `placeholder conservation: N violations`；`translate --merge` 违例输出 `拒绝回填`。改这些文案时同步更新测试。
 - 发布前手动验证：`bun run.ts verify --strict`、`bun run.ts test`、`bun run.ts build`（或 `adapt`）。`run.ts` 编排、`patch-target.ts`、`dynamic-patches.json` 与构建步骤目前无自动化测试覆盖。
