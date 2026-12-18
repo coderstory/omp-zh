@@ -20,9 +20,12 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { applyTargetPatches } from "./scripts/patch-target";
+import { SOURCE_ROOT } from "./scripts/lib/paths";
+import { writeAtomicSync } from "./scripts/lib/fsx";
+import { argValue, hasFlag, isValidArgValue } from "./scripts/lib/cli";
 
 const ASSET_ROOT = import.meta.dir;
-const TARGET = path.join(ASSET_ROOT, "target");
+const TARGET = SOURCE_ROOT;
 const SCRIPTS = path.join(ASSET_ROOT, "scripts");
 const BUN = process.execPath;
 const DEFAULT_REPO = "can1357/oh-my-pi";
@@ -54,16 +57,17 @@ function log(text: string): void {
 	console.log(text);
 }
 
-function fail(text: string): never {
+function fail(text: string, code = 1): never {
 	console.error(text);
-	process.exit(1);
+	process.exit(code);
 }
 
-function argValue(args: string[], name: string): string | undefined {
-	const i = args.indexOf(name);
-	if (i >= 0) return args[i + 1];
-	const eq = args.find(a => a.startsWith(`${name}=`));
-	return eq ? eq.slice(name.length + 1) : undefined;
+/** 带值选项：不写该选项用默认值；写了但值非法属用法错误（退 2）。 */
+function argOrDefault(args: string[], flag: string, fallback: string): string {
+	if (!hasFlag(args, flag)) return fallback;
+	const value = argValue(args, flag);
+	if (!isValidArgValue(value)) fail(`${flag} 需要一个合法参数`, 2);
+	return value;
 }
 
 function ensureTarget(): void {
@@ -76,15 +80,19 @@ function scriptEnv(): Record<string, string> {
 	return { OMP_SOURCE_ROOT: TARGET };
 }
 
-async function runScript(script: string, args: string[]): Promise<number> {
-	const proc = Bun.spawn([BUN, path.join(SCRIPTS, script), ...args], {
+async function spawnInherit(cmd: string[], env: Record<string, string>): Promise<number> {
+	const proc = Bun.spawn(cmd, {
 		cwd: ASSET_ROOT,
-		env: { ...process.env, ...scriptEnv() },
+		env: { ...process.env, ...env },
 		stdout: "inherit",
 		stderr: "inherit",
 		stdin: "inherit",
 	});
 	return await proc.exited;
+}
+
+async function runScript(script: string, args: string[]): Promise<number> {
+	return spawnInherit([BUN, path.join(SCRIPTS, script), ...args], scriptEnv());
 }
 
 /** 读取 target 的 native 插件版本（packages/natives/package.json）。 */
@@ -153,6 +161,7 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 	fs.copyFileSync(extracted, addon);
 	if (!nativeAddonMatches(addon, version)) fail(`native 插件覆盖后版本仍不匹配：${version}`);
 	log(`native 插件已同步：${version}`);
+	fs.rmSync(workDir, { recursive: true, force: true });
 }
 
 /** 同步 target 的依赖与 native 插件（上游更新后 package.json/bun.lock 或版本变化时）。 */
@@ -187,10 +196,10 @@ export async function syncTargetEnvironment(
 }
 
 async function prepare(args: string[]): Promise<string> {
-	const repo = argValue(args, "--repo") ?? DEFAULT_REPO;
-	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
+	const repo = argOrDefault(args, "--repo", DEFAULT_REPO);
+	const ref = argOrDefault(args, "--ref", DEFAULT_REF);
 	const force = args.includes("--force");
-	const depth = argValue(args, "--depth") ?? "1";
+	const depth = argOrDefault(args, "--depth", "1");
 	const proxy = resolveProxy(args);
 	const { gitProxy, env } = buildGitEnv(proxy);
 	const url = `https://github.com/${repo}.git`;
@@ -198,6 +207,9 @@ async function prepare(args: string[]): Promise<string> {
 	const validGit =
 		hasGit && (await run(["git", "-C", TARGET, "rev-parse", "--verify", "HEAD"], { cwd: ASSET_ROOT })).code === 0;
 	log(`同步源码：${repo}@${ref} → ${TARGET}（${proxy ? `代理 ${proxy}` : "直连"}）`);
+	if (!proxy && process.env.CI) {
+		log("CI=true 且未显式指定代理：本次 git 走直连（github 可能不可达）；请传 --proxy <url> 或设置 OMP_PROXY，--proxy none 表示有意直连");
+	}
 	if (validGit && !force) {
 		const prevHead = new TextDecoder()
 			.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
@@ -234,8 +246,10 @@ async function prepare(args: string[]): Promise<string> {
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
 		return head;
 	}
-	// 首次下载或 --force：直接在 target 目录 git clone（保留独立 .git）。
-	fs.rmSync(TARGET, { recursive: true, force: true });
+	// 首次下载或 --force：先克隆到同盘临时目录，成功后再原子换入 target，
+	// 避免 clone 失败把旧 target 删掉；旧 target 换入前改名保留，worktree 登记一并迁移。
+	const staging = `${TARGET}.clone-${Date.now()}`;
+	fs.rmSync(staging, { recursive: true, force: true });
 	const clone = await run(
 		[
 			"git",
@@ -248,17 +262,16 @@ async function prepare(args: string[]): Promise<string> {
 			"--branch",
 			ref,
 			url,
-			TARGET,
+			staging,
 		],
-		{
-		cwd: ASSET_ROOT,
-			env,
-		},
+		{ cwd: ASSET_ROOT, env },
 	);
 	if (clone.code !== 0) {
+		fs.rmSync(staging, { recursive: true, force: true });
 		console.error(new TextDecoder().decode(clone.stderr));
 		fail(`git clone 失败（请确认代理 ${proxy} 可用、可访问 ${url}）`);
 	}
+	swapClonedTarget(staging, TARGET);
 	const clonedHead = new TextDecoder()
 		.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
 		.trim();
@@ -308,12 +321,15 @@ function readMarker(): string | null {
 }
 
 function writeMarker(rev: string): void {
-	fs.mkdirSync(path.dirname(MARKER_FILE), { recursive: true });
-	fs.writeFileSync(MARKER_FILE, `${rev}\n`);
+	writeAtomicSync(MARKER_FILE, `${rev}\n`);
 }
 
 async function gitText(args: string[], env: Record<string, string>): Promise<string> {
 	const r = await run(["git", "-C", TARGET, ...args], { cwd: ASSET_ROOT, env });
+	if (r.code !== 0) {
+		console.error(new TextDecoder().decode(r.stderr).trim());
+		fail(`git ${args.join(" ")} 失败（退出码 ${r.code}）`, r.code === 2 ? 2 : 1);
+	}
 	return new TextDecoder().decode(r.stdout).trim();
 }
 
@@ -378,7 +394,7 @@ async function printSyncReport(prev: string, env: Record<string, string>): Promi
 /** diff — 按上次同步标记输出变更审查报告（prepare 时已自动打印，此命令供事后复查）。 */
 async function diffReport(args: string[]): Promise<void> {
 	ensureTarget();
-	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
+	const ref = argOrDefault(args, "--ref", DEFAULT_REF);
 	const { gitProxy, env } = buildGitEnv(resolveProxy(args));
 	const marker = readMarker();
 	if (!marker) {
@@ -417,14 +433,13 @@ function status(): void {
 }
 
 async function runTests(args: string[]): Promise<number> {
-	const proc = Bun.spawn([BUN, "test", "test/pipeline.test.ts", "test/config-backup.test.ts", ...args], {
-		cwd: ASSET_ROOT,
-		env: { ...process.env, ...scriptEnv() },
-		stdout: "inherit",
-		stderr: "inherit",
-		stdin: "inherit",
-	});
-	return await proc.exited;
+	const pkg = JSON.parse(fs.readFileSync(path.join(ASSET_ROOT, "package.json"), "utf8")) as {
+		scripts?: { test?: string };
+	};
+	const testCmd = pkg.scripts?.test;
+	if (!testCmd?.startsWith("bun test ")) fail("package.json scripts.test 缺失或不是 bun test 命令", 2);
+	const files = testCmd.slice("bun test ".length).trim().split(/\s+/);
+	return spawnInherit([BUN, "test", ...files, ...args], scriptEnv());
 }
 
 /** 全自动流程：同步源码 → 提取 → 待翻队列 → 应用 → 校验 → 测试 → 构建。 */
@@ -463,35 +478,27 @@ async function adapt(args: string[]): Promise<void> {
 	const mergeFile = path.join(ASSET_ROOT, "dict/translations.json");
 	if (fs.existsSync(mergeFile)) {
 		const code = await runScript("translate.ts", ["--merge", mergeFile]);
-		if (code !== 0) fail("词典合并失败（占位符守恒违例，见上方明细）");
+		if (code !== 0) fail("词典合并失败（占位符守恒违例，见上方明细）", code);
 	}
 	log("\n== new-strings 差分 ==");
 	let queue = 0;
 	{
 		const code = await runScript("translate.ts", ["--since", prev]);
-		if (code !== 0) fail("差分队列生成失败");
+		if (code !== 0) fail("差分队列生成失败", code);
 		const artifact = JSON.parse(fs.readFileSync(path.join(ASSET_ROOT, "artifacts/new-strings.json"), "utf8")) as {
 			pending: unknown[];
 		};
 		queue = artifact.pending.length;
 	}
-	// 差分成功才推进基线：中途失败重跑仍覆盖整段翻译面，不会静默漏项
-	writeMarker(head);
-	if (queue > 0) {
-		log(`\n还有 ${queue} 条新文案未翻译，已停下等待翻译：`);
-		log("  1. 在 Claude 会话中阅读 artifacts/new-strings.json（含原文与文件上下文）");
-		log("  2. 把译文按 {\"英文\": \"中文\"} 写入 dict/translations.json（勿翻 CSS 类名/色值/品牌名/复数拼接参数）");
-		log("  3. 重跑 bun run.ts adapt 自动合并并继续应用→校验→测试→构建");
-		return;
-	}
-	log("新文案已全部入典，继续适配。");
-	await pipelineTail(args, {
-		noBuild: args.includes("--no-build"),
-		strict: args.includes("--strict"),
-		desktop: args.includes("--desktop"),
-		install: !args.includes("--desktop") && !args.includes("--no-install"),
-		withExtract: false,
-	});
+	await advanceBaseline(queue, head, () =>
+		pipelineTail(args, {
+			noBuild: args.includes("--no-build"),
+			strict: args.includes("--strict"),
+			desktop: args.includes("--desktop"),
+			install: !args.includes("--desktop") && !args.includes("--no-install"),
+			withExtract: false,
+		}),
+	);
 	log("\n适配流程完成。");
 }
 
@@ -511,12 +518,12 @@ async function pipelineTail(
 		log(`\n== ${step} ==`);
 		const code = await runScript(`${step}.ts`, stepArgs);
 		if (code !== 0) {
-			fail(`流程在 ${step} 步骤失败（退出码 ${code}）`);
+			fail(`流程在 ${step} 步骤失败（退出码 ${code}）`, code);
 		}
 	}
 	log("\n== test ==");
 	const testCode = await runTests([]);
-	if (testCode !== 0) fail(`流程在 test 步骤失败（退出码 ${testCode}）`);
+	if (testCode !== 0) fail(`流程在 test 步骤失败（退出码 ${testCode}）`, testCode);
 	if (!opts.noBuild) {
 		log("\n== build ==");
 		const buildArgs = opts.desktop ? ["--desktop"] : opts.install ? ["--install"] : [];
@@ -562,8 +569,13 @@ async function build(args: string[]): Promise<void> {
  */
 async function install(): Promise<void> {
 	const installDir = process.env.OMP_INSTALL_DIR ?? path.join(os.homedir(), "AppData", "Local", "omp");
-	const dest = path.join(installDir, "omp.exe");
 	const src = path.join(ASSET_ROOT, "dist", "omp-zh.exe");
+	await installTo(src, installDir);
+}
+
+/** 安装到指定目录（可注入 tmp 模拟，不碰真安装位）。 */
+export async function installTo(src: string, installDir: string): Promise<void> {
+	const dest = path.join(installDir, "omp.exe");
 	if (!fs.existsSync(src)) fail(`未找到待安装产物：${src}（请先 build）`);
 	fs.mkdirSync(installDir, { recursive: true });
 	if (fs.existsSync(dest)) {
@@ -580,8 +592,96 @@ async function install(): Promise<void> {
 		fs.renameSync(dest, bak);
 		log(`旧版已让位：${bak}（运行中的会话继续用它，退出后可删）`);
 	}
-	fs.copyFileSync(src, dest);
+	atomicInstallFile(src, dest);
 	log(`已安装：${dest}（重启 omp 后生效）`);
+}
+
+/** 二进制原子落盘：同目录临时文件 → rename，中断不留半截 exe。 */
+export function atomicInstallFile(src: string, dest: string): void {
+	const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
+	try {
+		fs.copyFileSync(src, tmp);
+		fs.renameSync(tmp, dest);
+	} catch (err) {
+		try {
+			fs.rmSync(tmp, { force: true });
+		} catch {
+			// 清理失败不掩盖原始错误
+		}
+		throw err;
+	}
+}
+
+/**
+ * 把克隆好的临时目录原子换入 target：旧 target 改名保留（.bak-时间戳），
+ * 迁移旧仓的 worktree 登记并双向 repair，保住 tmp 工作树可用。
+ * rename 失败即回滚旧目录；worktree repair 失败仅告警不阻断（浅克隆可能缺旧对象）。
+ */
+export function swapClonedTarget(staging: string, target: string): void {
+	const hadOld = fs.existsSync(target);
+	const backup = `${target}.bak-${Date.now()}`;
+	if (hadOld) fs.renameSync(target, backup);
+	try {
+		fs.renameSync(staging, target);
+	} catch (err) {
+		if (hadOld) fs.renameSync(backup, target);
+		throw err;
+	}
+	if (hadOld && fs.existsSync(path.join(backup, ".git", "worktrees"))) {
+		const names = fs.readdirSync(path.join(backup, ".git", "worktrees"));
+		if (names.length > 0) {
+			fs.cpSync(path.join(backup, ".git", "worktrees"), path.join(target, ".git", "worktrees"), { recursive: true });
+			const repairNew = Bun.spawnSync(["git", "-C", target, "worktree", "repair"], { stdout: "pipe", stderr: "pipe" });
+			for (const name of names) {
+				const gitdirFile = path.join(backup, ".git", "worktrees", name, "gitdir");
+				if (!fs.existsSync(gitdirFile)) continue;
+				const wtDir = path.dirname(fs.readFileSync(gitdirFile, "utf8").trim());
+				if (fs.existsSync(wtDir)) {
+					Bun.spawnSync(["git", "-C", wtDir, "worktree", "repair"], { stdout: "pipe", stderr: "pipe" });
+				}
+			}
+			// 浅克隆可能缺 worktree HEAD 指向的旧仓本地对象：从备份仓补拉，保住工作树可用
+			for (const name of names) {
+				const headFile = path.join(target, ".git", "worktrees", name, "HEAD");
+				if (!fs.existsSync(headFile)) continue;
+				const sha = fs.readFileSync(headFile, "utf8").trim();
+				if (!/^[0-9a-f]{40}$/.test(sha)) continue;
+				if (Bun.spawnSync(["git", "-C", target, "cat-file", "-e", sha], { stdout: "pipe", stderr: "pipe" }).exitCode === 0) continue;
+				let fetched = Bun.spawnSync(["git", "-C", target, "fetch", "--no-tags", backup, sha], { stdout: "pipe", stderr: "pipe" });
+				if (fetched.exitCode !== 0) {
+					fetched = Bun.spawnSync(["git", "-C", target, "fetch", "--no-tags", backup, "HEAD"], { stdout: "pipe", stderr: "pipe" });
+				}
+				if (Bun.spawnSync(["git", "-C", target, "cat-file", "-e", sha], { stdout: "pipe", stderr: "pipe" }).exitCode !== 0) {
+					log(`警告：worktree ${name} 的 HEAD 对象 ${sha.slice(0, 9)} 无法从旧仓补回，旧仓保留在 ${backup}，可手工处理`);
+				}
+			}
+			if (repairNew.exitCode !== 0) {
+				log(`警告：worktree 登记修复未完全成功（浅克隆可能缺旧对象），旧仓保留在 ${backup}，可手工 git worktree repair`);
+			}
+		}
+	}
+}
+
+/**
+ * 基线推进：队列未归零不推进（下轮重跑仍覆盖整段翻译面，不会静默漏译）；
+ * 归零且后续流程成功才写标记。markerFile 可注入 tmp 模拟。
+ */
+export async function advanceBaseline(
+	queue: number,
+	head: string,
+	tail: () => Promise<void>,
+	markerFile: string = MARKER_FILE,
+): Promise<void> {
+	if (queue > 0) {
+		log(`\n还有 ${queue} 条新文案未翻译，已停下等待翻译：`);
+		log("  1. 在 Claude 会话中阅读 artifacts/new-strings.json（含原文与文件上下文）");
+		log("  2. 把译文按 {\"英文\": \"中文\"} 写入 dict/translations.json（勿翻 CSS 类名/色值/品牌名/复数拼接参数）");
+		log("  3. 重跑 bun run.ts adapt 自动合并并继续应用→校验→测试→构建");
+		return;
+	}
+	log("新文案已全部入典，继续适配。");
+	await tail();
+	writeAtomicSync(markerFile, `${head}\n`);
 }
 
 function usage(): void {
@@ -660,7 +760,7 @@ async function main(): Promise<void> {
 			usage();
 			return;
 		default:
-			fail(`未知命令：${cmd}\n\n`);
+			fail(`未知命令：${cmd}\n\n`, 2);
 	}
 }
 

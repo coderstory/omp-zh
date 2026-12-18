@@ -5,85 +5,14 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ASSET_ROOT, SOURCE_ROOT } from "./extract";
-
-const GROUP_LABELS: Record<string, string> = {
-	Advisor: "顾问",
-	Agent: "代理",
-	Approvals: "审批",
-	"Auto-Learn": "自动学习",
-	"Available Tools": "可用工具",
-	Bash: "Bash 命令",
-	"Binary Ninja": "Binary Ninja",
-	Collab: "协作",
-	"Commands & Skills": "命令与技能",
-	Compaction: "压缩",
-	Composer: "输入框",
-	Computer: "计算机",
-	Developer: "开发者",
-	Disassembler: "反汇编器",
-	"Discovery & MCP": "发现与 MCP",
-	Display: "显示",
-	Editing: "编辑",
-	"Eval & Runtimes": "求值与运行时",
-	Execution: "执行",
-	Experimental: "实验功能",
-	Extensions: "扩展",
-	Find: "查找",
-	Fireworks: "Fireworks 服务",
-	General: "通用",
-	Ghidra: "Ghidra",
-	Git: "Git",
-	GitHub: "GitHub",
-	"Grep & Browser": "搜索与浏览器",
-	Hindsight: "Hindsight",
-	"IDA Pro": "IDA Pro",
-	Images: "图片",
-	Input: "输入",
-	Isolation: "隔离",
-	LSP: "LSP",
-	"Magic Keywords": "魔法关键词",
-	Mnemopi: "Mnemopi",
-	Modes: "模式",
-	Notifications: "通知",
-	"Output Limits": "输出限制",
-	Power: "电源",
-	Prewalk: "Prewalk",
-	Privacy: "隐私",
-	Prompt: "提示词",
-	Protocol: "协议",
-	"Read Summaries": "读取摘要",
-	Reading: "读取",
-	"Retry & Fallback": "重试与回退",
-	"Rules (TTSR)": "规则（TTSR）",
-	Sampling: "采样",
-	Services: "服务",
-	Sharpshooter: "Sharpshooter",
-	Skills: "技能",
-	Speech: "语音",
-	"Startup & Updates": "启动与更新",
-	"Status Line": "状态栏",
-	Stream: "流式传输",
-	Subagents: "子代理",
-	Theme: "主题",
-	Thinking: "思考",
-	Timeouts: "超时",
-	"Tiny Model": "小模型",
-	Todos: "待办",
-	Vision: "视觉",
-	RayLink: "RayLink 服务",
-};
+import { patchFile } from "./lib/patch";
+import { loadSettingsGroups } from "./lib/lexicon";
 
 function patchSettingsDefs(): void {
 	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/config/settings-defs.ts");
-	if (!fs.existsSync(file)) return;
-	let text = fs.readFileSync(file, "utf8");
-	if (text.includes("SETTING_GROUP_LABELS")) return;
 	const marker = "/**\n * Ordered section groups per tab. Settings declare their section via `ui.group`;";
-	if (!text.includes(marker)) {
-		throw new Error(`patch-target: settings-defs.ts 锚点未找到（上游结构可能变化）`);
-	}
 	const snippet = `/** 设置分组显示名映射（ui.group / TAB_GROUPS 排序键保持英文不变，仅渲染层替换）。 */
-export const SETTING_GROUP_LABELS: Readonly<Record<string, string>> = ${JSON.stringify(GROUP_LABELS, null, "\t")};
+export const SETTING_GROUP_LABELS: Readonly<Record<string, string>> = ${JSON.stringify(loadSettingsGroups(), null, "\t")};
 
 /** 设置分组键 → 界面显示名。 */
 export function settingGroupLabel(group: string): string {
@@ -91,45 +20,60 @@ export function settingGroupLabel(group: string): string {
 }
 
 `;
-	text = text.replace(marker, snippet + marker);
-	fs.writeFileSync(file, text);
-	console.log("patch-target: settings-defs.ts 分组显示映射已写入");
+	patchFile(
+		file,
+		[
+			{
+				from: marker,
+				to: snippet + marker,
+				error: `patch-target: settings-defs.ts 锚点未找到（上游结构可能变化）`,
+			},
+		],
+		{
+			appliedMarker: "SETTING_GROUP_LABELS",
+			skipIfMissing: true,
+			log: () => "patch-target: settings-defs.ts 分组显示映射已写入",
+		},
+	);
 }
 
 function patchSettingsUi(): void {
 	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/ui/overlays/settings/settings.tsx");
-	if (!fs.existsSync(file)) return;
-	let text = fs.readFileSync(file, "utf8");
-	if (text.includes("settingGroupLabel")) return;
 	const importAnchor = "\tgetSettingsForTab,\n\tSETTING_TABS,\n";
-	if (!text.includes(importAnchor)) {
-		throw new Error(`patch-target: settings.tsx import 锚点未找到（上游结构可能变化）`);
-	}
-	text = text.replace(importAnchor, "\tgetSettingsForTab,\n\tSETTING_TABS,\n\tsettingGroupLabel,\n");
 	const widthBefore = "if (def.group) widest = Math.max(widest, Bun.stringWidth(def.group));";
-	if (!text.includes(widthBefore)) {
-		throw new Error(`patch-target: settings.tsx 分组宽度锚点未找到（上游结构可能变化）`);
-	}
-	text = text.replace(widthBefore, "if (def.group) widest = Math.max(widest, Bun.stringWidth(settingGroupLabel(def.group)));");
 	const labelBefore =
 		"items.push({ id: `__heading:${def.group}`, label: def.group, heading: true, shown: \"\" });";
-	if (!text.includes(labelBefore)) {
-		throw new Error(`patch-target: settings.tsx 分组标题锚点未找到（上游结构可能变化）`);
-	}
-	text = text.replace(
-		labelBefore,
-		"items.push({ id: `__heading:${def.group}`, label: settingGroupLabel(def.group), heading: true, shown: \"\" });",
-	);
 	const titleBefore = "? { id: `${item.page}/${slug}`, title: group, page: item.page }\n\t\t\t\t: { id: slug, title: group };";
-	if (!text.includes(titleBefore)) {
-		throw new Error(`patch-target: settings.tsx 分组 section 标题锚点未找到（上游结构可能变化）`);
-	}
-	text = text.replace(
-		titleBefore,
-		"? { id: `${item.page}/${slug}`, title: settingGroupLabel(group), page: item.page }\n\t\t\t\t: { id: slug, title: settingGroupLabel(group) };",
+	patchFile(
+		file,
+		[
+			{
+				from: importAnchor,
+				to: "\tgetSettingsForTab,\n\tSETTING_TABS,\n\tsettingGroupLabel,\n",
+				error: "patch-target: settings.tsx import 锚点未找到（上游结构可能变化）",
+			},
+			{
+				from: widthBefore,
+				to: "if (def.group) widest = Math.max(widest, Bun.stringWidth(settingGroupLabel(def.group)));",
+				error: "patch-target: settings.tsx 分组宽度锚点未找到（上游结构可能变化）",
+			},
+			{
+				from: labelBefore,
+				to: "items.push({ id: `__heading:${def.group}`, label: settingGroupLabel(def.group), heading: true, shown: \"\" });",
+				error: "patch-target: settings.tsx 分组标题锚点未找到（上游结构可能变化）",
+			},
+			{
+				from: titleBefore,
+				to: "? { id: `${item.page}/${slug}`, title: settingGroupLabel(group), page: item.page }\n\t\t\t\t: { id: slug, title: settingGroupLabel(group) };",
+				error: "patch-target: settings.tsx 分组 section 标题锚点未找到（上游结构可能变化）",
+			},
+		],
+		{
+			appliedMarker: "settingGroupLabel",
+			skipIfMissing: true,
+			log: () => "patch-target: settings.tsx 分组显示已接入中文映射",
+		},
 	);
-	fs.writeFileSync(file, text);
-	console.log("patch-target: settings.tsx 分组显示已接入中文映射");
 }
 
 /**
@@ -238,17 +182,23 @@ export function stripThinkingBoilerplate(text: string): string {
 
 function patchThinkingBoilerplate(): void {
 	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/session/transcript/thinking-display.ts");
-	if (!fs.existsSync(file)) return;
-	let text = fs.readFileSync(file, "utf8");
-	if (text.includes("stripThinkingBoilerplate")) return;
 	const anchor = "export function formatThinkingForDisplay(text: string, proseOnly: boolean): string {\n\tif (!text) return text;";
-	if (!text.includes(anchor)) {
-		throw new Error("patch-target: thinking-display.ts 锚点未找到（上游结构可能变化）");
-	}
 	const replacement = `${THINKING_FILTER_CODE}\n\n${anchor.replace("\tif (!text) return text;", "\ttext = stripThinkingBoilerplate(text);\n\tif (!text) return text;")}`;
-	text = text.replace(anchor, replacement);
-	fs.writeFileSync(file, text);
-	console.log("patch-target: thinking-display.ts 已接入思考套话过滤");
+	patchFile(
+		file,
+		[
+			{
+				from: anchor,
+				to: replacement,
+				error: "patch-target: thinking-display.ts 锚点未找到（上游结构可能变化）",
+			},
+		],
+		{
+			appliedMarker: "stripThinkingBoilerplate",
+			skipIfMissing: true,
+			log: () => "patch-target: thinking-display.ts 已接入思考套话过滤",
+		},
+	);
 }
 
 interface DynamicRule {
@@ -256,105 +206,25 @@ interface DynamicRule {
 	readonly to: string;
 }
 
-/** 工具调用标题、步骤摘要、后台任务说明等显示文案的提示词改为中文输出。 */
-function patchChineseCaptions(): void {
-	const edits: { file: string; from: string; to: string }[] = [
-		{
-			file: "packages/coding-agent/src/prompts/system/system-prompt.md",
-			from: 'capitalized 2–6-word present-participle intent (e.g. "Reading model role settings").',
-			to: "用用户所用的语言写 2–6 个词的简短动宾短语，中文会话用中文（如“读取模型设置”）。",
-		},
-		{
-			file: "packages/coding-agent/src/tools/eval.ts",
-			from: 'describe("Short transcript label.")',
-			to: 'describe("简短记录标签：用用户所用的语言，中文会话用中文。")',
-		},
-		{
-			file: "packages/coding-agent/src/prompts/system/step-summary.md",
-			from: "Reply with exactly one line: at most 12 words, plain English, no subject, no markdown, no quotes, no trailing period.",
-			to: "只回复一行，最多 12 个词；使用中文（用户使用中文时）；不要主语、不要 markdown、不要引号、句末不要句号。",
-		},
-		{
-			file: "packages/coding-agent/src/prompts/system/step-summary.md",
-			from: `Examples:
-- 2 tests failed: parseConfig rejects empty YAML files
-- Repo still exists; GitHub wants a passkey before deleting
-- Retry loop in session-manager.ts ignores abort signals
-- Added the stepSummaries setting and wired it into replay
-- Build started in the background; no output yet`,
-			to: `示例：
-- 2 个测试失败：parseConfig 拒绝空的 YAML 文件
-- 仓库仍在；GitHub 删除前要求通行密钥
-- session-manager.ts 的重试循环忽略中止信号
-- 新增 stepSummaries 设置并接入回放
-- 构建已在后台启动；暂无输出`,
-		},
-		{
-			file: "packages/coding-agent/src/prompts/system/job-caption-system.md",
-			from: "Reply with exactly one line: at most 12 words, plain English, no subject, no markdown, no quotes, no trailing period.",
-			to: "只回复一行，最多 12 个词；使用中文（用户使用中文时）；不要主语、不要 markdown、不要引号、句末不要句号。",
-		},
-		{
-			file: "packages/coding-agent/src/prompts/system/job-caption-system.md",
-			from: `Examples:
-- Waits about 2 min, printing a tick every 3s
-- Waits until the indexer on build-01 stops, then shows its last 25 log lines
-- Runs the Rust workspace tests with nextest
-- Serves the docs site on port 4173 until cancelled
-- Tails the staging deploy log until the deploy marker appears`,
-			to: `示例：
-- 等待约 2 分钟，每 3 秒打印一次计数
-- 等 build-01 上的索引进程结束，再显示最后 25 行日志
-- 用 nextest 运行 Rust 工作区测试
-- 在 4173 端口提供文档站点直到取消
-- 持续跟踪预发布部署日志直到部署标记出现`,
-		},
-	];
-	let changed = 0;
-	for (const edit of edits) {
-		const file = path.join(SOURCE_ROOT, edit.file);
-		if (!fs.existsSync(file)) {
-			throw new Error(`patch-target: 中文标题补丁目标文件不存在: ${edit.file}`);
-		}
-		let text = fs.readFileSync(file, "utf8");
-		if (text.includes(edit.to)) continue;
-		if (!text.includes(edit.from)) {
-			throw new Error(
-				`patch-target: 中文标题补丁锚点未找到（上游可能变更）：${edit.file} :: ${edit.from.slice(0, 80)}`,
-			);
-		}
-		text = text.replace(edit.from, edit.to);
-		fs.writeFileSync(file, text);
-		changed++;
-	}
-	if (changed > 0) console.log(`patch-target: 工具标题/步骤摘要提示已改为中文输出（${changed} 处）`);
-}
-
 function patchDynamicDisplay(): void {
 	const rulesFile = path.join(ASSET_ROOT, "config/dynamic-patches.json");
-	if (!fs.existsSync(rulesFile)) return;
+	if (!fs.existsSync(rulesFile)) {
+		throw new Error(`patch-target: 动态补丁配置不存在: ${rulesFile}`);
+	}
 	const groups = JSON.parse(fs.readFileSync(rulesFile, "utf8")) as { file: string; rules: DynamicRule[] }[];
 	for (const group of groups) {
-		const file = path.join(SOURCE_ROOT, group.file);
-		if (!fs.existsSync(file)) {
-			throw new Error(`patch-target: 动态补丁目标文件不存在: ${group.file}`);
-		}
-		let text = fs.readFileSync(file, "utf8");
-		let changed = false;
-		for (const rule of group.rules) {
-			if (text.includes(rule.to)) continue;
-			if (!text.includes(rule.from)) {
-				throw new Error(
-					`patch-target: 动态补丁锚点未找到（上游可能变更）：${group.file} :: ${rule.from.slice(0, 80)}`,
-				);
-			}
-			text = text.replace(rule.from, rule.to);
-			changed = true;
-		}
-		if (changed) {
-			fs.writeFileSync(file, text);
-			console.log(`patch-target: ${group.file} 动态模板文案已中文化（${group.rules.length} 条规则）`);
-		}
+		patchFile(
+			path.join(SOURCE_ROOT, group.file),
+			group.rules.map(rule => ({
+				from: rule.from,
+				to: rule.to,
+				error: `patch-target: 动态补丁锚点未找到（上游变更，或 to 已被 oxfmt 重排导致幂等判定失效）：${group.file} :: ${rule.from.slice(0, 80)}`,
+			})),
+			{
+				missingError: `patch-target: 动态补丁目标文件不存在: ${group.file}`,
+				log: changed => `patch-target: ${group.file} 动态模板文案已中文化（${changed} 条规则）`,
+			},
+		);
 	}
 }
 
@@ -366,7 +236,6 @@ export function applyTargetPatches(): void {
 	patchSettingsDefs();
 	patchSettingsUi();
 	patchThinkingBoilerplate();
-	patchChineseCaptions();
 	patchDynamicDisplay();
 }
 
