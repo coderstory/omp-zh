@@ -32,7 +32,8 @@ prepare(同步 target/ + patch-target 补丁)
 | `config/dynamic-patches.json` | 词典覆盖不了的 verbatim 源码补丁规则 `{file, rules:[{from,to}]}` |
 | `dict/dict.json` | 主词典：`entries` 全局 `en→zh`、`overrides`（`文件路径::英文`→中文，按文件覆盖歧义）、`glossary` 术语表 |
 | `dict/translations.json` | 会话内翻译回填用的扁平 `{en: zh}` 文件，由 `translate --merge` 合并进词典 |
-| `test/pipeline.test.ts` | 唯一自测文件（纯函数 + CLI 黑盒） |
+| `test/pipeline.test.ts` | 流水线自测（纯函数 + CLI 黑盒） |
+| `test/config-backup.test.ts` | omp-config-backup skill 还原黑盒（`--keep-models` 键级保留 / 跨机元数据守卫） |
 | `docs/PLAN.md` | 汉化方案、白/黑名单、架构决策与批次记录 |
 | `.claude/skills/omp-adapt/` | 上游更新适配流程（会话内翻译）的项目 skill |
 | `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
@@ -54,7 +55,7 @@ bun run.ts extract                   # 提取候选 → artifacts/candidates.jso
 bun run.ts translate --merge dict/translations.json
 bun run.ts apply [--no-fmt]          # 按词典改写 target 源码与 testSync 断言（幂等）
 bun run.ts verify [--strict] [--base <ref>]
-bun run.ts test                      # bun test test/pipeline.test.ts
+bun run.ts test                      # bun test test/pipeline.test.ts test/config-backup.test.ts
 bun run.ts build [--desktop]         # 产出 dist/omp-zh.exe（--desktop 复制到 OMP_DESKTOP_DIR/默认桌面）
 bun run.ts install                   # 热换 %LOCALAPPDATA%\omp\omp.exe（OMP_INSTALL_DIR 可覆盖）
 bun run.ts all | auto | diff | patch | status
@@ -90,8 +91,8 @@ bun run.ts all | auto | diff | patch | status
 
 ## Testing & QA
 
-- 命令：`bun run.ts test`（等价 `bun test test/pipeline.test.ts`）；定向 `bun test test/pipeline.test.ts -t "<分组>"`。
-- 覆盖：4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约）。
-- 黑盒前提：`target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`；夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典。
+- 命令：`bun run.ts test`（等价 `bun test test/pipeline.test.ts test/config-backup.test.ts`）；定向 `bun test test/pipeline.test.ts -t "<分组>"`。
+- 覆盖：`pipeline.test.ts` 4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约）；`config-backup.test.ts` 7 个黑盒用例（`backup.ts` 默认跳过模型/供应商文件、config.yml 键级保留含备份缺键追加、dry-run 不写盘、`--include-models` 整覆盖对照、跨机元数据守卫与 `--force-meta`、同机不触发、backup 默认排除模型/`--include-models` 才纳入），夹具落系统临时目录（`OMP_BACKUP_ROOT` 隔离备份输出），不触碰真实 `~/.omp` 与 `backups/`。
+- 黑盒前提：`pipeline.test.ts` 需 `target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`，夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典；`config-backup.test.ts` 无 target 依赖，独立 home + 备份目录均在临时目录。
 - 输出契约依赖：`apply` 幂等输出含 `idempotent`；`verify` 输出 `placeholder conservation: N violations`；`translate --merge` 违例输出 `拒绝回填`。改这些文案时同步更新测试。
 - 发布前手动验证：`bun run.ts verify --strict`、`bun run.ts test`、`bun run.ts build`（或 `adapt`）。`run.ts` 编排、`patch-target.ts`、`dynamic-patches.json` 与构建步骤目前无自动化测试覆盖。

@@ -3,8 +3,11 @@
  * omp 全局配置备份 / 还原工具（只操作全局 ~/.omp，不碰项目级 .omp）。
  *
  * 用法：
- *   bun backup.ts backup  [--name <label>] [--no-models] [--home <omp-home>] [--max-file-mb <n>]
- *   bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]
+ *   bun backup.ts backup  [--name <label>] [--include-models] [--home <omp-home>] [--max-file-mb <n>]
+ *   bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--include-models] [--force-meta] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]
+ *     默认不备份/不还原模型与供应商配置（models.yml/db/catalog/tiny-models，config.yml 的 modelRoles/providers/cycleOrder/spelling 键级保留）
+ *     --include-models：显式纳入模型/供应商配置（备份收集 + 还原覆盖）
+ *     --force-meta：跨机还原时仍覆盖 marketplaces.json / plugins 元数据（默认跳过）
  *   bun backup.ts list
  */
 import * as crypto from "node:crypto";
@@ -14,18 +17,15 @@ import * as path from "node:path";
 
 const SKILL_DIR = import.meta.dir;
 const REPO_ROOT = path.resolve(SKILL_DIR, "../../..");
-const BACKUP_ROOT = path.join(REPO_ROOT, "backups");
+const BACKUP_ROOT = process.env.OMP_BACKUP_ROOT ? path.resolve(process.env.OMP_BACKUP_ROOT) : path.join(REPO_ROOT, "backups");
 const PLACEHOLDER = "__OMP_BACKUP_REDACTED__";
 const DEFAULT_MAX_FILE_MB = 95;
 
-/** 全局配置面（相对 omp 根，默认 ~/.omp）。项目级 <cwd>/.omp 永不在内。 */
+/** 全局配置面（相对 omp 根，默认 ~/.omp）。项目级 <cwd>/.omp 永不在内。模型/供应商配置默认不备份不还原（--include-models 才纳入）。 */
 const CONFIG_FILES = [
 	"agent/config.yml",
 	"agent/config.yaml",
 	"agent/settings.json",
-	"agent/models.yml",
-	"agent/models.yaml",
-	"agent/models.json",
 	"agent/keybindings.yml",
 	"agent/keybindings.yaml",
 	"agent/SYSTEM.md",
@@ -34,9 +34,14 @@ const CONFIG_FILES = [
 	".env",
 	"marketplaces.json",
 ];
-const CONFIG_DIRS = ["agent/skills", "agent/agents", "agent/commands", "agent/rules", "agent/prompts", "plugins"];
-/** 模型配置与已下载模型（只含全局用户数据）。模型权重目录不复制，改由还原时 omp 重新下载。 */
+const CONFIG_DIRS = ["agent/agents", "agent/commands", "agent/rules", "agent/prompts"];
+/** omp 安装的技能/插件（含插件缓存资产）：由 omp/插件市场重新安装，默认不备份不还原。 */
+const INSTALLED_DIRS = ["agent/skills", "plugins"];
+/** 模型/供应商配置与已下载模型：默认整面排除，仅 --include-models 时备份/还原。模型权重目录不复制，改由还原时 omp 重新下载。 */
 const MODEL_FILES = [
+	"agent/models.yml",
+	"agent/models.yaml",
+	"agent/models.json",
 	"agent/models.db",
 	"agent/models.db-wal",
 	"agent/models.db-shm",
@@ -45,6 +50,14 @@ const MODEL_FILES = [
 const MODEL_DIRS: string[] = [];
 /** 整目录不备份的已下载模型：含 .omp-ready 等就绪标记，整目录重下才安全。 */
 const DOWNLOAD_ON_RESTORE_DIRS = ["agent/cache/tiny-models"];
+
+/** 默认（或显式 --keep-models）还原时整文件跳过的模型/供应商配置（含 SQLite 与目录缓存）。 */
+const KEEP_MODEL_FILES = MODEL_FILES;
+const KEEP_MODEL_DIRS = ["agent/cache/tiny-models"];
+/** --keep-models：config.yml 内嵌的模型/供应商键，按顶层键整块保留目标现值（非密钥，mergeSanitized 不保护）。 */
+const KEEP_MODEL_CONFIG_KEYS = ["modelRoles", "providers", "cycleOrder", "spelling"];
+/** 跨机元数据：含绝对路径/插件版本，来源机器与目标不同时默认跳过（--force-meta 才覆盖）。 */
+const CROSS_MACHINE_META_FILES = ["marketplaces.json", "plugins/installed_plugins.json", "plugins/omp-plugins.lock.json"];
 
 const TEXT_EXTENSIONS: Record<string, true> = {
 	".yml": true,
@@ -220,6 +233,80 @@ function mergeSanitized(
 	return { text, remaining: text.split(PLACEHOLDER).length - 1, preserved };
 }
 
+/** 把 YAML 文本按顶层键切成块（含前导注释/空行归属下一键）。返回 [{key, text}]，key=null 为文件头。 */
+function splitTopLevelBlocks(text: string): Array<{ key: string | null; text: string }> {
+	const lines = text.split("\n");
+	const paths = computeLinePaths(lines, false);
+	const blocks: Array<{ key: string | null; text: string }> = [];
+	let cur: { key: string | null; start: number } = { key: null, start: 0 };
+	const flush = (end: number) => {
+		if (end > cur.start) blocks.push({ key: cur.key, text: lines.slice(cur.start, end).join("\n") });
+	};
+	for (let i = 0; i < lines.length; i++) {
+		const p = paths[i];
+		const top = p ? p.split(".")[0]! : null;
+		// 顶层键行（路径无 '.'）开启新块；缩进行/注释/空行归属当前块
+		if (p && !p.includes(".") && top !== cur.key) {
+			flush(i);
+			cur = { key: top, start: i };
+		}
+	}
+	flush(lines.length);
+	return blocks;
+}
+
+/** config.yml 键级保留合并：KEEP_MODEL_CONFIG_KEYS 用目标现值整块替换；备份缺该键时追加目标块（不丢键）；其余取备份。 */
+function mergeKeepModelConfig(backupText: string, existingText: string | null): { text: string; kept: string[] } {
+	if (!existingText) return { text: backupText, kept: [] };
+	const oldBlocks = splitTopLevelBlocks(existingText);
+	const oldByKey = new Map<string, string>();
+	for (const b of oldBlocks) if (b.key) oldByKey.set(b.key, b.text);
+	const kept: string[] = [];
+	const backupBlocks = splitTopLevelBlocks(backupText);
+	const backupKeys = new Set(backupBlocks.map(b => b.key).filter((k): k is string => k !== null));
+	const out = backupBlocks.map(b => {
+		if (b.key && KEEP_MODEL_CONFIG_KEYS.includes(b.key) && oldByKey.has(b.key)) {
+			kept.push(b.key);
+			return oldByKey.get(b.key)!;
+		}
+		return b.text;
+	});
+	// 备份没有、但目标有的保留键：追加目标块，避免整覆盖时静默丢失
+	for (const key of KEEP_MODEL_CONFIG_KEYS) {
+		if (!backupKeys.has(key) && oldByKey.has(key)) {
+			kept.push(key);
+			out.push(oldByKey.get(key)!);
+		}
+	}
+	return { text: out.join("\n"), kept };
+}
+
+/** 备份侧默认剔除 config.yml 的模型/供应商顶层键（--include-models 时不剔除）。 */
+function stripModelConfigKeys(text: string): { text: string; stripped: string[] } {
+	const stripped: string[] = [];
+	const out = splitTopLevelBlocks(text)
+		.filter(b => {
+			if (b.key && KEEP_MODEL_CONFIG_KEYS.includes(b.key)) {
+				stripped.push(b.key);
+				return false;
+			}
+			return true;
+		})
+		.map(b => b.text);
+	return { text: out.join("\n"), stripped };
+}
+
+function isKeepModelFile(rel: string): boolean {
+	if (KEEP_MODEL_FILES.includes(rel)) return true;
+	return KEEP_MODEL_DIRS.some(dir => rel === dir || rel.startsWith(`${dir}/`));
+}
+
+/** 来源机器与目标 home 不同（盘符/用户名/路径）即视为跨机，元数据默认跳过。 */
+function isCrossMachine(manifestHome: string | undefined, home: string): boolean {
+	if (!manifestHome) return false;
+	return path.resolve(manifestHome).toLowerCase() !== path.resolve(home).toLowerCase();
+}
+
 function modelHintFor(rel: string): string {
 	if (/smollm/i.test(rel)) return "smollm";
 	if (/liquidai|lfm2\.5-230m/i.test(rel)) return "lfm2.5-230m";
@@ -354,7 +441,7 @@ function backup(args: string[]): void {
 	const home = resolveHome(flags);
 	if (!fs.existsSync(home) || !fs.statSync(home).isDirectory()) fail(`未找到 omp 全局目录：${home}（可用 --home 指定）`);
 	const maxBytes = resolveMaxBytes(flags);
-	const includeModels = !flags["no-models"];
+	const includeModels = Boolean(flags["include-models"]);
 	const name = `${timestampName()}${typeof flags.name === "string" ? `-${flags.name.replace(/[^A-Za-z0-9_.-]/g, "_")}` : ""}`;
 	const backupDir = path.join(BACKUP_ROOT, name);
 	if (fs.existsSync(backupDir)) fail(`备份目录已存在：${backupDir}`);
@@ -377,11 +464,15 @@ function backup(args: string[]): void {
 			entries.push({ path: rel, category, size, stored: "skipped-large", modelHint: modelHintFor(rel) });
 			return;
 		}
-		const raw = fs.readFileSync(abs);
+		let raw = fs.readFileSync(abs);
 		const dest = path.join(filesDir, rel);
 		fs.mkdirSync(path.dirname(dest), { recursive: true });
+		// 默认备份剔除 config.yml 的模型/供应商键（--include-models 才保留）
+		if (!includeModels && (rel === "agent/config.yml" || rel === "agent/config.yaml")) {
+			raw = Buffer.from(stripModelConfigKeys(raw.toString("utf8")).text, "utf8");
+		}
 		let redacted = false;
-		if (isRedactableFile(rel) && size < 4 * 1024 * 1024) {
+		if (isRedactableFile(rel) && raw.length < 4 * 1024 * 1024) {
 			const text = raw.toString("utf8");
 			const base = path.posix.basename(rel).toLowerCase();
 			const result = redactText(text, base === ".env" || base.startsWith(".env."));
@@ -456,7 +547,14 @@ function backup(args: string[]): void {
 	if (includeModels) {
 		for (const rel of MODEL_FILES) collect(rel, "models");
 		for (const rel of MODEL_DIRS) collect(rel, "models");
-		for (const rel of DOWNLOAD_ON_RESTORE_DIRS) collect(rel, "models");
+	}
+	// tiny-models 权重永不复制，但无论是否 --include-models 都扫描写 requiresDownload，供还原时重新下载
+	for (const rel of DOWNLOAD_ON_RESTORE_DIRS) {
+		const abs = path.join(home, rel);
+		if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+			const scan = scanModelDir(abs);
+			for (const hint of scan.hints) requiresDownload.push({ path: rel, kind: "dir", size: scan.size, modelHint: hint });
+		}
 	}
 
 	const manifest: Manifest = {
@@ -547,6 +645,9 @@ function restore(args: string[]): void {
 	if (!fs.existsSync(filesDir)) fail(`备份缺少 files/ 目录：${backupDir}`);
 	const home = resolveHome(flags);
 	const dryRun = Boolean(flags["dry-run"]);
+	const keepModels = !flags["include-models"];
+	const forceMeta = Boolean(flags["force-meta"]);
+	const crossMachine = isCrossMachine(manifest?.ompHome, home);
 	if (!dryRun && !flags.yes) fail("还原会覆盖当前全局配置，请加 --yes 确认（或用 --dry-run 预演）", 2);
 
 	let secrets: Record<string, string> = {};
@@ -562,8 +663,22 @@ function restore(args: string[]): void {
 	let preservedSecretLines = 0;
 	let remainingPlaceholders = 0;
 	const placeholderFiles: string[] = [];
+	const skippedModel: string[] = [];
+	const skippedMeta: string[] = [];
+	const keptConfigKeys: string[] = [];
 
 	for (const rel of files) {
+		if (keepModels && isKeepModelFile(rel)) {
+			skippedModel.push(rel);
+			continue;
+		}
+		if (crossMachine && !forceMeta && CROSS_MACHINE_META_FILES.includes(rel)) {
+			skippedMeta.push(rel);
+			continue;
+		}
+		if (INSTALLED_DIRS.some(dir => rel === dir || rel.startsWith(`${dir}/`))) {
+			continue; // 安装的技能/插件不还原（旧备份里若有也跳过）
+		}
 		const src = path.join(filesDir, rel);
 		const dest = path.join(home, rel);
 		const raw = fs.readFileSync(src);
@@ -584,6 +699,13 @@ function restore(args: string[]): void {
 				placeholderFiles.push(rel);
 			}
 		}
+		if (keepModels && (rel === "agent/config.yml" || rel === "agent/config.yaml")) {
+			const existing = fs.existsSync(dest) ? fs.readFileSync(dest, "utf8") : null;
+			const merged = mergeKeepModelConfig(content.toString("utf8"), existing);
+			content = merged.text;
+			keptConfigKeys.push(...merged.kept);
+			if (merged.kept.length) mergedNote += `（保留模型/供应商键：${merged.kept.join(", ")}）`;
+		}
 		if (dryRun) {
 			console.log(`[dry-run] 写入 ${rel} → ${dest}${mergedNote}`);
 			continue;
@@ -597,9 +719,15 @@ function restore(args: string[]): void {
 	if (dryRun) {
 		const hints = downloadHints(needs);
 		if (hints.length) console.log(`[dry-run] 将下载模型：${hints.join(", ")}`);
+		if (skippedModel.length) console.log(`[dry-run] 保留模型/供应商，跳过：${skippedModel.join(", ")}`);
+		if (keptConfigKeys.length) console.log(`[dry-run] config.yml 保留键：${[...new Set(keptConfigKeys)].join(", ")}`);
+		if (skippedMeta.length) console.log(`[dry-run] 跨机元数据跳过：${skippedMeta.join(", ")}（--force-meta 可覆盖）`);
 		return;
 	}
 	console.log(`还原完成：写入 ${written} 个文件 → ${home}`);
+	if (skippedModel.length) console.log(`  保留模型/供应商配置，跳过 ${skippedModel.length} 个文件：${skippedModel.join(", ")}`);
+	if (keptConfigKeys.length) console.log(`  config.yml 保留模型/供应商键：${[...new Set(keptConfigKeys)].join(", ")}`);
+	if (skippedMeta.length) console.log(`  跨机元数据跳过 ${skippedMeta.length} 个（来源 ${manifest?.ompHome} ≠ 目标 ${home}）：${skippedMeta.join(", ")}；如需覆盖加 --force-meta`);
 	if (preservedSecretLines > 0) console.log(`  保留目标中已有密钥值 ${preservedSecretLines} 处（未用掩码覆盖）`);
 	if (remainingPlaceholders > 0) {
 		console.warn(`  仍有 ${remainingPlaceholders} 处脱敏占位符（${PLACEHOLDER}）未填充，涉及：${[...new Set(placeholderFiles)].join(", ")}`);
@@ -643,7 +771,7 @@ function main(): void {
 	if (cmd === "backup") return backup(rest);
 	if (cmd === "restore") return restore(rest);
 	if (cmd === "list") return list();
-	console.error("用法：\n  bun backup.ts backup [--name <label>] [--no-models] [--home <omp-home>] [--max-file-mb <n>]\n  bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]\n  bun backup.ts list");
+	console.error("用法：\n  bun backup.ts backup [--name <label>] [--include-models] [--home <omp-home>] [--max-file-mb <n>]\n  bun backup.ts restore <备份名|备份目录> [--yes] [--dry-run] [--include-models] [--force-meta] [--no-secrets] [--no-download] [--omp-bin <path>] [--home <omp-home>]\n  bun backup.ts list\n  默认不备份/不还原模型与供应商配置（models.yml/db/catalog、config.yml 的 modelRoles/providers/cycleOrder/spelling）；--include-models 才纳入。");
 	process.exit(cmd ? 2 : 0);
 }
 
