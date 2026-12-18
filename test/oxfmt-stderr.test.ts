@@ -1,16 +1,19 @@
 /**
  * oxfmt 错误分支 stderr 解码回归（bug#50 / debt#49⑦）。
- * 隔离 asset+source 夹具落本仓 tmp/（gitignore，且能向上解析到 node_modules 里的 oxfmt），用后即删；
- * 不触碰真实 target/.oxfmtrc.json 与真实词典。
+ * 隔离 asset+source 夹具落 SOURCE_ROOT 下 mkdtemp（同 pipeline.test.ts 前提：需已 prepare 的 target），
+ * 使 apply 的 bunx oxfmt 向上解析到 target 自己的 node_modules——本仓 tmp/ 落在 /sdcard 这类
+ * noexec/禁 symlink 挂载上时，本仓 node_modules 的 oxfmt 无法运行；用后即删，不触碰真实
+ * target/.oxfmtrc.json 与真实词典（夹具 source 自带 .oxfmtrc.json，最近者优先）。
  * 造「scope 内唯一 ts 文件被 .oxfmtrc.json ignorePatterns 整批排除」场景：oxfmt 退 2 且 stderr 是
  * Buffer/Uint8Array，apply 必须显式解码后命中跳过分支（退 0 + 跳过提示），而不是把整批忽略当致命错误抛出。
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SOURCE_ROOT } from "../scripts/lib/paths";
 
 const REPO = path.resolve(import.meta.dir, "..");
-const base = path.join(REPO, "tmp", `oxfmt-stderr-${process.pid}`);
+const base = fs.mkdtempSync(path.join(SOURCE_ROOT, "zh-cn-tmp-oxfmt-"));
 const asset = path.join(base, "asset");
 const source = path.join(base, "source");
 const hitFile = path.join(source, "src/hit.ts");

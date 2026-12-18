@@ -1,7 +1,9 @@
 #!/bin/sh
 # devflow 项目适配 wrapper（0.38.14 起自包含）：采集逻辑内嵌，零插件源码/缓存路径依赖
-# setup 时填充：EVIDENCE_ROOT = 归档根目录；重跑 setup 幂等刷新本副本（逻辑以插件 scripts/evidence-capture.sh 为准）
-export EVIDENCE_ROOT="D:/project/omp-zh"
+# 归档根目录：默认从脚本位置推导仓库根（.claude/hooks/ 上两级，跨机可移植），
+# EVIDENCE_ROOT 可外部覆盖；setup 重跑会幂等刷新本副本（逻辑以插件 scripts/evidence-capture.sh 为准）
+EVIDENCE_ROOT="${EVIDENCE_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)}"
+export EVIDENCE_ROOT
 set -e
 slug="${1:?用法: evidence-capture.sh <slug> [--shot] [-- <命令>]}"
 case "$slug" in *[!A-Za-z0-9_-]*) echo "slug 仅允许 [A-Za-z0-9_-]：$slug" >&2; exit 1;; esac

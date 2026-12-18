@@ -118,6 +118,25 @@ export function nativeAddonMatches(file: string, version: string): boolean {
 	return bytes.indexOf(Buffer.from(legacy, "utf8")) !== -1;
 }
 
+/** 构建目标平台标签（native 插件与产物命名依据）：OMP_NATIVE_PLATFORM 覆盖，默认当前平台。 */
+export function nativePlatformTag(): string {
+	const raw = process.env.OMP_NATIVE_PLATFORM;
+	if (raw === undefined) return `${process.platform}-${process.arch}`;
+	if (!/^[a-z0-9]+-[a-z0-9]+$/.test(raw)) fail(`OMP_NATIVE_PLATFORM 需形如 linux-arm64 / win32-x64，收到：${raw}`, 2);
+	return raw;
+}
+
+/** 简单数字段版本比较：a<b 返回 -1，相等 0，a>b 返回 1（非数字段按 0 处理）。 */
+export function compareVersions(a: string, b: string): number {
+	const pa = a.split(".").map(n => Number.parseInt(n, 10) || 0);
+	const pb = b.split(".").map(n => Number.parseInt(n, 10) || 0);
+	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+		const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+		if (d !== 0) return d < 0 ? -1 : 1;
+	}
+	return 0;
+}
+
 /** 下载与 target/packages/natives 版本一致的预编译 native 插件并覆盖。 */
 export async function syncNativeAddon(proxy: string): Promise<void> {
 	const version = targetNativesVersion();
@@ -125,12 +144,13 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 		log("未找到 target/packages/natives/package.json 版本，跳过 native 插件同步");
 		return;
 	}
-	const addon = path.join(TARGET, "packages/natives/native/pi_natives.win32-x64.node");
+	const tag = nativePlatformTag();
+	const addon = path.join(TARGET, `packages/natives/native/pi_natives.${tag}.node`);
 	if (nativeAddonMatches(addon, version)) {
-		log(`native 插件版本已匹配：${version}`);
+		log(`native 插件版本已匹配：${version}（${tag}）`);
 		return;
 	}
-	const pkg = "@oh-my-pi/pi-natives-win32-x64";
+	const pkg = `@oh-my-pi/pi-natives-${tag}`;
 	log(`native 插件版本不匹配，下载 ${pkg}@${version} …`);
 	const workDir = path.join(ASSET_ROOT, "tmp", "natives-sync");
 	fs.rmSync(workDir, { recursive: true, force: true });
@@ -140,12 +160,39 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
 	};
 	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-	const packed = await run([npm, "pack", `${pkg}@${version}`, "--silent"], { cwd: workDir, env });
+	let packVersion = version;
+	let packed = await run([npm, "pack", `${pkg}@${version}`, "--silent"], { cwd: workDir, env });
 	if (packed.code !== 0) {
-		console.error(new TextDecoder().decode(packed.stderr));
-		fail(
-			`native 插件下载失败（${pkg}@${version}）。可手工下载并解包覆盖 ${addon}，或改走 Rust 编译（bun --cwd=packages/natives run build）`,
-		);
+		// 上游 bump 版本后平台包常滞后发布：回退到 ≤ 目标版本的最新发布版，下载后补版本戳
+		const viewed = await run([npm, "view", pkg, "versions", "--json"], { cwd: workDir, env });
+		let fallback: string | null = null;
+		if (viewed.code === 0) {
+			try {
+				const versions = JSON.parse(new TextDecoder().decode(viewed.stdout)) as unknown;
+				if (Array.isArray(versions)) {
+					for (const v of versions) {
+						if (typeof v === "string" && compareVersions(v, version) <= 0 && (!fallback || compareVersions(v, fallback) > 0)) {
+							fallback = v;
+						}
+					}
+				}
+			} catch {
+				// versions 输出异常则走统一报错
+			}
+		}
+		if (!fallback) {
+			console.error(new TextDecoder().decode(packed.stderr));
+			fail(
+				`native 插件下载失败（${pkg}@${version}）。可手工下载并解包覆盖 ${addon}，或改走 Rust 编译（bun --cwd=packages/natives run build）`,
+			);
+		}
+		log(`npm 尚未发布 ${version}，回退下载 ${pkg}@${fallback}（稍后补版本戳）`);
+		packVersion = fallback;
+		packed = await run([npm, "pack", `${pkg}@${fallback}`, "--silent"], { cwd: workDir, env });
+		if (packed.code !== 0) {
+			console.error(new TextDecoder().decode(packed.stderr));
+			fail(`native 插件下载失败（${pkg}@${fallback}）`);
+		}
 	}
 	const tgz = fs.readdirSync(workDir).find(f => f.endsWith(".tgz"));
 	if (!tgz) fail("native 插件下载完成但未找到 .tgz 包");
@@ -156,11 +203,20 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 		console.error(new TextDecoder().decode(untar.stderr));
 		fail("native 插件解包失败");
 	}
-	const extracted = path.join(outDir, "package", "pi_natives.win32-x64.node");
-	if (!fs.existsSync(extracted)) fail("native 插件包内未找到 pi_natives.win32-x64.node");
+	const extracted = path.join(outDir, "package", `pi_natives.${tag}.node`);
+	if (!fs.existsSync(extracted)) fail(`native 插件包内未找到 pi_natives.${tag}.node`);
 	fs.copyFileSync(extracted, addon);
-	if (!nativeAddonMatches(addon, version)) fail(`native 插件覆盖后版本仍不匹配：${version}`);
-	log(`native 插件已同步：${version}`);
+	if (!nativeAddonMatches(addon, version)) {
+		// 版本戳补齐：stamp 脚本把目标版本写进 Rust 预留的定长占位槽（ELF 安全，Mach-O 会顺带刷新签名）
+		const stampScript = path.join(TARGET, "scripts", "stamp-native-version.ts");
+		const stamp = await run([BUN, stampScript, addon], { cwd: TARGET });
+		if (stamp.code !== 0 || !nativeAddonMatches(addon, version)) {
+			if (stamp.code !== 0) console.error(new TextDecoder().decode(stamp.stderr));
+			fail(`native 插件版本戳补齐失败：期望 ${version}（下载 ${packVersion}）`);
+		}
+		log(`native 插件版本戳已补齐：${packVersion} → ${version}`);
+	}
+	log(`native 插件已同步：${version}（${tag}）`);
 	fs.rmSync(workDir, { recursive: true, force: true });
 }
 
@@ -509,7 +565,7 @@ async function pipelineTail(
 ): Promise<void> {
 	const applyArgs = args.includes("--no-fmt") ? ["--no-fmt"] : [];
 	const steps: [string, string[]][] = [
-		...(opts.withExtract ? (["extract", []] as [string, string[]][]) : []),
+		...(opts.withExtract ? ([["extract", []]] as [string, string[]][]) : []),
 		["translate", []],
 		["apply", applyArgs],
 		["verify", opts.strict ? ["--strict"] : []],
@@ -531,6 +587,23 @@ async function pipelineTail(
 	}
 }
 
+/** 上游 build-binary.ts 的产物名候选：原生构建出 omp（win32 为 omp.exe），CROSS_TARGET 交叉构建出 omp-<id>[.exe]。 */
+export function builtArtifactCandidates(): string[] {
+	const cross = process.env.CROSS_TARGET;
+	if (cross) {
+		const win = cross.startsWith("win");
+		return win ? [`omp-${cross}.exe`, `omp-${cross}`] : [`omp-${cross}`];
+	}
+	return [process.platform === "win32" ? "omp.exe" : "omp"];
+}
+
+/** dist 输出名：Windows 目标 omp-zh.exe，其余平台无扩展名。 */
+export function distArtifactName(): string {
+	const cross = process.env.CROSS_TARGET;
+	const win = cross ? cross.startsWith("win") : process.platform === "win32";
+	return win ? "omp-zh.exe" : "omp-zh";
+}
+
 async function build(args: string[]): Promise<void> {
 	ensureTarget();
 	log("构建可执行文件（packages/coding-agent build）…");
@@ -542,17 +615,24 @@ async function build(args: string[]): Promise<void> {
 	});
 	const code = await proc.exited;
 	if (code !== 0) fail(`构建失败，退出码 ${code}`);
-	const built = path.join(TARGET, "packages/coding-agent/dist/omp.exe");
-	if (!fs.existsSync(built)) fail(`构建完成但未找到产物：${built}`);
+	const candidates = builtArtifactCandidates();
+	const distDir = path.join(TARGET, "packages/coding-agent/dist");
+	const built = candidates.map(name => path.join(distDir, name)).find(p => fs.existsSync(p));
+	if (!built) fail(`构建完成但未找到产物（尝试过：${candidates.join("、")}）`);
 	const outDir = path.join(ASSET_ROOT, "dist");
 	fs.mkdirSync(outDir, { recursive: true });
-	const outFile = path.join(outDir, "omp-zh.exe");
+	const outFile = path.join(outDir, distArtifactName());
 	fs.copyFileSync(built, outFile);
+	try {
+		fs.chmodSync(outFile, 0o755);
+	} catch {
+		// 目标盘不支持设权限位（如 FUSE）不阻断：运行以安装位为准
+	}
 	log(`构建产物：${outFile}`);
 	if (args.includes("--desktop")) {
-		const desktop = process.env.OMP_DESKTOP_DIR ?? "D:/Data/Desktop";
+		const desktop = process.env.OMP_DESKTOP_DIR ?? (process.platform === "win32" ? "D:/Data/Desktop" : path.join(os.homedir(), "Desktop"));
 		if (fs.existsSync(desktop)) {
-			const deskFile = path.join(desktop, "omp-zh.exe");
+			const deskFile = path.join(desktop, distArtifactName());
 			fs.copyFileSync(outFile, deskFile);
 			log(`已复制到桌面：${deskFile}`);
 		} else {
@@ -563,24 +643,29 @@ async function build(args: string[]): Promise<void> {
 }
 
 /**
- * 安装 dist/omp-zh.exe 到本机运行位（默认 %LOCALAPPDATA%\omp\omp.exe，可用 OMP_INSTALL_DIR 覆盖）。
- * 目标正在运行时无法覆盖但可以改名：先把旧 exe 改名让位（运行中的会话继续用改名后的旧文件），
+ * 安装 dist 产物到本机运行位（可用 OMP_INSTALL_DIR 覆盖）：
+ * Windows 默认 %LOCALAPPDATA%\omp\omp.exe；其余平台默认 ~/.local/bin/omp。
+ * 目标正在运行时无法覆盖但可以改名：先把旧文件改名让位（运行中的会话继续用改名后的旧文件），
  * 再落新文件，下次启动即为新版——与 Claude Code 的热更新同款做法。
  */
 async function install(): Promise<void> {
-	const installDir = process.env.OMP_INSTALL_DIR ?? path.join(os.homedir(), "AppData", "Local", "omp");
-	const src = path.join(ASSET_ROOT, "dist", "omp-zh.exe");
+	const installDir =
+		process.env.OMP_INSTALL_DIR ??
+		(process.platform === "win32" ? path.join(os.homedir(), "AppData", "Local", "omp") : path.join(os.homedir(), ".local", "bin"));
+	const src = path.join(ASSET_ROOT, "dist", distArtifactName());
 	await installTo(src, installDir);
 }
 
-/** 安装到指定目录（可注入 tmp 模拟，不碰真安装位）。 */
+/** 安装到指定目录（可注入 tmp 模拟，不碰真安装位）。产物名跟随平台：omp.exe / omp。 */
 export async function installTo(src: string, installDir: string): Promise<void> {
-	const dest = path.join(installDir, "omp.exe");
+	const destName = path.basename(src).endsWith(".exe") ? "omp.exe" : "omp";
+	const dest = path.join(installDir, destName);
 	if (!fs.existsSync(src)) fail(`未找到待安装产物：${src}（请先 build）`);
 	fs.mkdirSync(installDir, { recursive: true });
 	if (fs.existsSync(dest)) {
+		const bakPattern = new RegExp(`^${destName.replaceAll(".", "\\.")}\\..*\\.bak$`);
 		for (const old of fs.readdirSync(installDir)) {
-			if (/^omp\.exe\..*\.bak$/.test(old)) {
+			if (bakPattern.test(old)) {
 				try {
 					fs.rmSync(path.join(installDir, old), { force: true });
 				} catch {
@@ -588,11 +673,16 @@ export async function installTo(src: string, installDir: string): Promise<void> 
 				}
 			}
 		}
-		const bak = path.join(installDir, `omp.exe.${Date.now()}.bak`);
+		const bak = path.join(installDir, `${destName}.${Date.now()}.bak`);
 		fs.renameSync(dest, bak);
 		log(`旧版已让位：${bak}（运行中的会话继续用它，退出后可删）`);
 	}
 	atomicInstallFile(src, dest);
+	try {
+		fs.chmodSync(dest, 0o755);
+	} catch {
+		// 安装位不支持设权限位（如 FUSE）不阻断
+	}
 	log(`已安装：${dest}（重启 omp 后生效）`);
 }
 
@@ -698,11 +788,11 @@ function usage(): void {
   bun run.ts verify [--strict] [--base <ref>] [--scope ...]                残留扫描 + 占位符守恒
   bun run.ts auto [--strict] [--no-build] [--no-fmt] [--desktop]           全自动：同步源码 → extract → translate → apply → verify → test → build
   bun run.ts adapt [--strict] [--no-build] [--no-fmt] [--desktop]        适配：同步+审查报告 → 差分新文案队列（未翻完即停）→ 应用 → 校验 → 测试 → 构建+安装（默认装到本机运行位，--desktop 改为复制到桌面）
-  bun run.ts install                                                       把 dist/omp-zh.exe 热换安装到 %LOCALAPPDATA%\omp\omp.exe（运行中先改名旧 exe）
+  bun run.ts install                                                       热换安装 dist 产物（Windows：%LOCALAPPDATA%\omp\omp.exe；其余平台：~/.local/bin/omp，运行中先改名旧文件）
   bun run.ts patch                                                          给 target 打设置分组中文显示补丁（幂等）
   bun run.ts all                                                           extract → apply → verify
   bun run.ts test                                                          流水线单测
-  bun run.ts build [--desktop]                                             构建 exe → zh-cn/dist/omp-zh.exe
+  bun run.ts build [--desktop]                                             构建本机平台可执行文件 → zh-cn/dist/omp-zh[.exe]（CROSS_TARGET 可交叉编译，如 win32-x64）
   bun run.ts status                                                        查看目录/词典/配置状态`);
 }
 
