@@ -16,8 +16,8 @@ Token resolution order: --token / env GH_TOKEN|GITHUB_TOKEN / `gh auth token` /
 Windows Credential Manager via sibling extract-gh-cred.ps1 (every candidate verified via
 GET /user; token never echoed).
 
-Usage (repo root as cwd):
-  python3 -I .claude/skills/github-api-push/scripts/replay_commits.py --mode auto
+Usage (repo root as cwd; --repo/--branch default from git origin + current branch):
+  python3 -I .claude/skills/github-api-push/scripts/replay_commits.py --mode auto --proxy http://127.0.0.1:10808
   python3 -I .claude/skills/github-api-push/scripts/replay_commits.py \
       --mode files --filelist list.txt --message-file msg.txt --author "Name <email>"
 """
@@ -307,8 +307,8 @@ def main():
     # unaffected: they go out as ASCII-safe JSON) -- reconfigure so progress lines stay readable.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--repo", default="coderstory/HonorHook")
-    ap.add_argument("--branch", default="master")
+    ap.add_argument("--repo", help="owner/name (default: from git remote origin)")
+    ap.add_argument("--branch", help="branch (default: current git branch)")
     ap.add_argument("--proxy", default="socks5h://127.0.0.1:10808")
     ap.add_argument("--mode", choices=["auto", "files"], default="auto")
     ap.add_argument("--root", default=os.getcwd())
@@ -322,6 +322,14 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="no POST at all: verify + enumerate only")
     a = ap.parse_args()
     root = a.root
+    if not a.repo:
+        url = git_text(["remote", "get-url", "origin"], root).strip()
+        m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
+        if not m:
+            sys.exit("cannot derive --repo from origin (%s); pass --repo owner/name" % url)
+        a.repo = m.group(1)
+    if not a.branch:
+        a.branch = git_text(["rev-parse", "--abbrev-ref", "HEAD"], root).strip()
 
     token = resolve_token(a, a.proxy)
     user = api("GET", "/user", token, a.proxy, ok=lambda d: d.get("login"))
@@ -353,8 +361,8 @@ def main():
             {"sha": last, "force": False}, ok=lambda d: (d.get("object") or {}).get("sha") == last)
     print("[4] %s/heads/%s -> %s" % (a.repo, a.branch, last[:10]))
     print("DONE https://github.com/%s/commit/%s" % (a.repo, last))
-    print("NOTE: remote sha differs from local -- on a git-capable machine run: "
-          "git fetch && git reset --hard origin/%s" % a.branch)
+    print("NOTE: remote sha differs from local -- align HEAD preserving worktree: "
+          "git fetch && git reset --mixed origin/%s" % a.branch)
     pf = os.path.join(HERE, "payload.json")
     if os.path.isfile(pf):
         os.remove(pf)

@@ -10,9 +10,10 @@ description: 推送本地提交到 GitHub。git push 报 not a git repository / 
 ## 直接推（首选，一条命令）
 
 ```bash
-python -I .claude/skills/github-api-push/scripts/replay_commits.py \
-  --repo <owner>/<repo> --branch <分支> --proxy http://127.0.0.1:10808 --mode auto
+python -I .claude/skills/github-api-push/scripts/replay_commits.py --mode auto --proxy http://127.0.0.1:10808
 ```
+
+`--repo`/`--branch` 缺省自动从 `git remote origin` + 当前分支推导，无需手填。
 
 - 代理端口先探：`curl -s -o /dev/null -w '%{http_code}' --proxy http://127.0.0.1:<端口> https://api.github.com` → 200 即用；本机常见 10808。
 - 脚本自动：取 token → 比对远端基准 → 逐提交增量重放（blob→tree→commit）→ 末次 PATCH ref（force=false）。
