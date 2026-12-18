@@ -20,7 +20,7 @@ prepare(同步 target/ + patch-target 补丁)
 - **推荐主流程 `adapt`**：同步源码并打印变更审查报告 → 合并 `dict/translations.json` → 生成差分新文案队列 `artifacts/new-strings.json`；队列非零即停下等会话内翻译，归零后自动 apply → verify → test → build → install。
 - 子脚本通过环境变量 `OMP_SOURCE_ROOT` 指向 `target/`；所有 git 操作用 `git -C target` + 代理（`--proxy` > `OMP_PROXY` > `HTTPS_PROXY` > 默认 `http://127.0.0.1:10808`，`none` 表示直连）。
 - 上游基线记录在 `artifacts/last-sync.txt`（`prepare` 写入），`verify` 默认以 `git merge-base HEAD main` 为占位符守恒基线（可用 `--base` 覆盖），`adapt` 以该标记做差分队列。
-- 词典之外的显示层补丁由 `scripts/patch-target.ts` 与 `config/dynamic-patches.json` 承担（设置分组中文映射、verbatim 模板替换），均在 `prepare` 后自动/幂等应用。
+- 词典之外的显示层补丁由 `scripts/patch-target.ts` 与 `config/dynamic-patches.json`、`config/settings-groups.json` 承担（设置分组中文映射、verbatim 模板替换），均在 `prepare` 后自动/幂等应用。
 
 ## Key Directories
 
@@ -30,10 +30,18 @@ prepare(同步 target/ + patch-target 补丁)
 | `scripts/` | 流水线阶段脚本：`extract.ts`（共享库 + 候选提取）、`translate.ts`、`apply.ts`、`verify.ts`、`patch-target.ts` |
 | `config/pipeline.json` | 唯一流水线配置：`scope`（翻译面）、`testSync`（断言同步测试面）、`exempt`（残留扫描豁免正则） |
 | `config/dynamic-patches.json` | 词典覆盖不了的 verbatim 源码补丁规则 `{file, rules:[{from,to}]}` |
+| `config/settings-groups.json` | 设置分组显示名映射 `{groups: {英文分组名: 中文名}}`（键值对象，`patchSettingsDefs` 生成代码时读取；空对象合法，缺文件/非对象/值非字符串报错退 1） |
 | `dict/dict.json` | 主词典：`entries` 全局 `en→zh`、`overrides`（`文件路径::英文`→中文，按文件覆盖歧义）、`glossary` 术语表 |
 | `dict/translations.json` | 会话内翻译回填用的扁平 `{en: zh}` 文件，由 `translate --merge` 合并进词典 |
 | `test/pipeline.test.ts` | 流水线自测（纯函数 + CLI 黑盒） |
 | `test/config-backup.test.ts` | omp-config-backup skill 还原黑盒（`--keep-models` 键级保留 / 跨机元数据守卫） |
+| `test/lib.test.ts` | 共享库单测（SpanSet 区间包含、LineIndex 行号、walkFiles 遍历顺序） |
+| `test/git-batch.test.ts` | readGitTexts 契约单测（顺序对齐、按 size 切片、缺失 undefined、git 失败抛错） |
+| `test/apply-perf.test.ts` | apply 共享层接线契约（AppliedKeys.addKey 无条件并入 override-only 键、插入序不变） |
+| `test/config-fixture.test.ts` | isConfigFixtureText 双向契约（YAML 配置夹具跳过 / 单行文案模板仍替换，debt#39） |
+| `test/each-fixture.test.ts` | it.each 末列断言判定回归（fixture 输入列禁同步 / toThrow 断言列随词典同步，bug#28） |
+| `test/oxfmt-stderr.test.ts` | oxfmt 整批被 ignore 时 stderr 显式解码与跳过分支回归（bug#50） |
+| `test/template-quasi.test.ts` | pushTemplateQuasis 多段契约（末段/中段整段命中替换、后续段子串不替换、配置夹具跳过、转义段跳过、幂等，bug#46） |
 | `docs/PLAN.md` | 汉化方案、白/黑名单、架构决策与批次记录 |
 | `.claude/skills/omp-adapt/` | 上游更新适配流程（会话内翻译）的项目 skill |
 | `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
@@ -55,7 +63,7 @@ bun run.ts extract                   # 提取候选 → artifacts/candidates.jso
 bun run.ts translate --merge dict/translations.json
 bun run.ts apply [--no-fmt]          # 按词典改写 target 源码与 testSync 断言（幂等）
 bun run.ts verify [--strict] [--base <ref>]
-bun run.ts test                      # bun test test/pipeline.test.ts test/config-backup.test.ts
+bun run.ts test                      # bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts test/config-fixture.test.ts test/each-fixture.test.ts test/oxfmt-stderr.test.ts
 bun run.ts build [--desktop]         # 产出 dist/omp-zh.exe（--desktop 复制到 OMP_DESKTOP_DIR/默认桌面）
 bun run.ts install                   # 热换 %LOCALAPPDATA%\omp\omp.exe（OMP_INSTALL_DIR 可覆盖）
 bun run.ts all | auto | diff | patch | status
@@ -78,8 +86,8 @@ bun run.ts all | auto | diff | patch | status
 - 入口与编排：`run.ts`（`prepare`、`adapt`、`pipelineTail`、`build`、`install`）。
 - 共享提取库：`scripts/extract.ts`（`extractFromText`、`dictLookup`、`looksLikeProse`、`placeholders`、`placeholderConservationViolation`、`loadConfig`、`loadDict`）。
 - 改写与校验：`scripts/apply.ts`（`spliceCandidates`、`testSyncCandidates`）、`scripts/verify.ts`、`scripts/translate.ts`。
-- 补丁层：`scripts/patch-target.ts`、`config/dynamic-patches.json`。
-- 配置与词典：`config/pipeline.json`、`dict/dict.json`、`dict/translations.json`。
+- 补丁层：`scripts/patch-target.ts`、`config/dynamic-patches.json`、`config/settings-groups.json`。
+- 配置与词典：`config/pipeline.json`、`config/lexicon.json`（字符串数组字段）、`dict/dict.json`、`dict/translations.json`。
 - Skill 文档：`.claude/skills/omp-adapt/SKILL.md`、`.claude/skills/omp-config-backup/SKILL.md`。
 
 ## Runtime/Tooling Preferences
@@ -91,9 +99,9 @@ bun run.ts all | auto | diff | patch | status
 
 ## Testing & QA
 
-- 命令：`bun run.ts test`（等价 `bun test test/pipeline.test.ts test/config-backup.test.ts`）；定向 `bun test test/pipeline.test.ts -t "<分组>"`。
-- 覆盖：`pipeline.test.ts` 4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约）；`config-backup.test.ts` 7 个黑盒用例（`backup.ts` 默认跳过模型/供应商文件、config.yml 键级保留含备份缺键追加、dry-run 不写盘、`--include-models` 整覆盖对照、跨机元数据守卫与 `--force-meta`、同机不触发、backup 默认排除模型/`--include-models` 才纳入），夹具落系统临时目录（`OMP_BACKUP_ROOT` 隔离备份输出），不触碰真实 `~/.omp` 与 `backups/`。
-- 黑盒前提：`pipeline.test.ts` 需 `target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`，夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典；`config-backup.test.ts` 无 target 依赖，独立 home + 备份目录均在临时目录。
+- 命令：`bun run.ts test`（等价 `bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts`；`bun run test` 走 package.json 里同款五文件脚本）；定向 `bun test test/pipeline.test.ts -t "<分组>"`；`bun run.ts test <额外文件/参数>` 会把参数原样透传追加到五个默认文件之后（如 `bun run.ts test test/lib.test.ts` 仍跑全部用例，lib 文件被重复列出）。
+- 覆盖：`pipeline.test.ts` 4 组纯函数单测（`dictLookup`、`looksLikeProse`、`extractFromText`、占位符守恒，零 IO 不依赖 target）+ 1 组 CLI 黑盒（真实 spawn `apply/verify/translate`，断言退出码与输出契约）；`config-backup.test.ts` 7 个黑盒用例（`backup.ts` 默认跳过模型/供应商文件、config.yml 键级保留含备份缺键追加、dry-run 不写盘、`--include-models` 整覆盖对照、跨机元数据守卫与 `--force-meta`、同机不触发、backup 默认排除模型/`--include-models` 才纳入），夹具落系统临时目录（`OMP_BACKUP_ROOT` 隔离备份输出），不触碰真实 `~/.omp` 与 `backups/`；`lib.test.ts` 9 条共享库单测（`scripts/lib/ast` 的 SpanSet 包含判定与 LineIndex 行号、`scripts/lib/fsx` 的 walkFiles 遍历顺序），以 `scripts/extract.ts`、`apply.ts` 的老实现为参照逐条对抛，锁住两类真回归：SpanSet 对重叠区间漏判包含、walkFiles 顺序改变导致候选顺序变化；`git-batch.test.ts` 锁 readGitTexts 契约（顺序对齐、按 size 切片、缺失 undefined、git 失败抛错）；`apply-perf.test.ts` 1 条锁 AppliedKeys.addKey 无条件并入 override-only 键且插入序不变。
+- 黑盒前提：`pipeline.test.ts` 需 `target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`，夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典；`config-backup.test.ts` 无 target 依赖，独立 home + 备份目录均在临时目录；`lib.test.ts` 无 target 依赖，fixture 落系统临时目录，用后即删。
 - 输出契约依赖：`apply` 幂等输出含 `idempotent`；`verify` 输出 `placeholder conservation: N violations`；`translate --merge` 违例输出 `拒绝回填`。改这些文案时同步更新测试。
 - 发布前手动验证：`bun run.ts verify --strict`、`bun run.ts test`、`bun run.ts build`（或 `adapt`）。`run.ts` 编排、`patch-target.ts`、`dynamic-patches.json` 与构建步骤目前无自动化测试覆盖。
 

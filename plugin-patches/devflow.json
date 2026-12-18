@@ -1,0 +1,35 @@
+{
+ "_comment": "devflow 插件门禁修复持久资产（debt#15/#20）。插件升级会整目录替换 cache，修复丢失。升级后跑一次 `python plugin-patches/replay.py` 即可恢复全部修复与回归。声明式 from/to 锚点替换：to 已在=幂等跳过；from 不在且 to 不在=锚点失配报错（上游改了结构，需人工核对）。见 replay.py 头注释与回单。禁硬编码版本号——replay 自动定位最新插件目录。",
+ "plugin_glob": "dev-zcode-plugins___devflow___*",
+ "patches": [
+  {
+   "id": "gate-read-live-projection",
+   "file": "hooks/edit-context-gate.sh",
+   "desc": "闸侧改读池实时投影 pool-state.json 的当前 status，终态{关闭,拒绝}→exit2 拦截+bind.stale 留痕；投影缺失/损坏/无 id 一律 fail-open。debug#22：投影须归属本仓（路径包含判定+..穿越防护）才作判据，poolDir/DEVFLOW_POOL_DB 指向别仓时 fail-open 不误拦；DEVFLOW_POOL_DB 优先与启动器同口径；kind 白名单 need|bug。全程 bash 内建零派生。",
+   "from": "# need#377 终态交叉提示（先提示不拦）：context.json 存在后读 status 字段，\n#   ∈{关闭,拒绝} → stdout 一行 additionalContext JSON（session-start 同款协议）+ exit 0；\n#   其余（在途/无 status）→ exit 0 原样、stdout 零输出（不破坏现有协议面）。\n#   提示≠拦截：不落 gate-blocks 留痕（#373 码表不变）。读取沿用 agent-role-gate 读\n#   context.json 的内建模式（受控写入方=task_bind，读写成对）。\nif [ -f \"$ctx\" ]; then\n  ctxdata=''\n  IFS= read -r -d '' ctxdata < \"$ctx\" 2>/dev/null || true\n  if [[ $ctxdata =~ \\\"status\\\"[[:space:]]*:[[:space:]]*\\\"(关闭|拒绝)\\\" ]]; then\n    printf '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"[devflow] 绑定条目已关闭/拒绝仍改码——疑似错位，请确认上下文（重绑：task_bind）\"}}\\n'\n  fi\n  exit 0\nfi",
+   "to": "# debt#15/#20 终态硬拦截：context.json 存在后，改读池实时投影 pool-state.json 的当前 status，\n#   不再信任 context.json 里 task_bind 落的 status 快照（快照会随条目关闭而过期）。\n#   ∈{关闭,拒绝} → exit 2 拦截 + devflow_block_log 落 bind.stale + 中文重绑提示；\n#   其余（在途/无 status/投影缺失/损坏/条目不在投影/无 id）→ exit 0 fail-open 放行。\n#   debug#22 跨仓同号误拦：投影必须归属本仓才作判据。poolDir/DEVFLOW_POOL_DB 指向别仓时\n#   直接 fail-open，不拿别仓同号同池条目的终态拦本仓编辑。\n#   投影路径解析与 pool_mcp_launch.mjs 同口径：DEVFLOW_POOL_DB 优先，其次 .claude/devflow.json\n#   的 poolDir（绝对直采/相对拼根），缺省 docs/pool。全程 bash 内建零派生。\n#   投影行格式硬契约见 tools/pool_state.py：id/pool 为行首两键、status 为行内末次出现。\nif [ -f \"$ctx\" ]; then\n  ctxdata=''\n  IFS= read -r -d '' ctxdata < \"$ctx\" 2>/dev/null || true\n  bid=''; bkind=''\n  [[ $ctxdata =~ \\\"id\\\"[[:space:]]*:[[:space:]]*\\\"?([0-9]+)\\\"? ]] && bid=${BASH_REMATCH[1]}\n  [[ $ctxdata =~ \\\"kind\\\"[[:space:]]*:[[:space:]]*\\\"([a-z]+)\\\" ]] && bkind=${BASH_REMATCH[1]}\n  case \"$bkind\" in need|bug) : ;; *) bkind='' ;; esac\n  if [ -n \"$bid\" ] && [ -n \"$bkind\" ]; then\n    pooldir=\"$root/docs/pool\"\n    cfg=\"$root/.claude/devflow.json\"\n    if [ -f \"$cfg\" ]; then\n      cfgdata=''\n      IFS= read -r -d '' cfgdata < \"$cfg\" 2>/dev/null || true\n      if [[ $cfgdata =~ \\\"poolDir\\\"[[:space:]]*:[[:space:]]*\\\"([^\\\"]*)\\\" ]]; then\n        pd=${BASH_REMATCH[1]}\n        pd=${pd%% }\n        if [ -n \"$pd\" ]; then\n          case \"$pd\" in\n            /*|[A-Za-z]:/*|[A-Za-z]:\\\\*) pooldir=\"$pd\" ;;\n            *) pooldir=\"$root/$pd\" ;;\n          esac\n        fi\n      fi\n    fi\n    if [ -n \"${DEVFLOW_POOL_DB:-}\" ]; then\n      pdb=${DEVFLOW_POOL_DB//\\\\//}\n      case \"$pdb\" in\n        */*) pooldir=${pdb%/*} ;;\n        *) pooldir=\"$root\" ;;\n      esac\n    fi\n    normroot=${root//\\\\//}; normroot=${normroot%/}\n    state=\"$pooldir/pool-state.json\"\n    normstate=${state//\\\\//}\n    case \"$normstate\" in\n      *../*|*/..) exit 0 ;;\n    esac\n    case \"$normstate\" in\n      \"$normroot\"/*) : ;;\n      *) exit 0 ;;\n    esac\n    if [ -f \"$state\" ]; then\n      st=''\n      while IFS= read -r line || [ -n \"$line\" ]; do\n        line=${line%$'\\r'}\n        if [[ $line =~ \\\"id\\\"[[:space:]]*:[[:space:]]*([0-9]+)[[:space:]]*,[[:space:]]*\\\"pool\\\"[[:space:]]*:[[:space:]]*\\\"([a-z]+)\\\" ]] \\\n           && [ \"${BASH_REMATCH[1]}\" = \"$bid\" ] && [ \"${BASH_REMATCH[2]}\" = \"$bkind\" ]; then\n          rest=$line\n          while [[ $rest =~ \\\"status\\\"[[:space:]]*:[[:space:]]*\\\"([^\\\"]*)\\\" ]]; do\n            st=${BASH_REMATCH[1]}\n            rest=${rest#*'\"status\"'}\n          done\n          break\n        fi\n      done < \"$state\"\n      case \"$st\" in\n        关闭|拒绝)\n          printf '[devflow] 绑定条目 #%s（%s）在池里已是终态「%s」，不能再改码。请重绑到在途条目：\\n  python devflow/tools/task_bind.py --kind need|bug --id <在途条目>\\n' \"$bid\" \"$bkind\" \"$st\" >&2\n          tn=''\n          [[ $c =~ \\\"tool_name\\\"[[:space:]]*:[[:space:]]*\\\"([^\\\"]*)\\\" ]] && tn=${BASH_REMATCH[1]}\n          devflow_block_log edit-context-gate bind.stale \"$tn\"\n          exit 2\n          ;;\n      esac\n    fi\n  fi\n  exit 0\nfi"
+  },
+  {
+   "id": "bind-drop-status-snapshot",
+   "file": "tools/task_bind.py",
+   "desc": "删掉 task_bind 写 context.json status 快照的三行（唯一读方就是本闸，已改读实时投影，快照不再需要且会过期误导）。",
+   "from": "    # 查态失败/analysis/无条目不写字段（闸侧无 status=放行，fail-open）\n    st = locals().get(\"cur\", \"\")\n    if st: data[\"status\"] = st\n",
+   "to": ""
+  },
+  {
+   "id": "launcher-project-root-fallback",
+   "file": "tools/pool_mcp_launch.mjs",
+   "desc": "池 MCP 启动器兜底链末尾加项目根探测：DEVFLOW_POOL_DB/devflow.json poolDir/manifest env 都落空后，项目根存在 docs/pool/pool.db 则采用（零配置可用，只认库已存在）。debug#22：兜底采用时向 stderr 打一行中文提示说明采用的库路径与原因（stdout 是 MCP stdio 协议通道，禁污染）。",
+   "from": "    } catch {} // 解析失败继续下一条候选；全失败 → manifest env 缺省（不猜路径）\n  }\n}\n",
+   "to": "    } catch {} // 解析失败继续下一条候选；全失败 → manifest env 缺省（不猜路径）\n  }\n  // 约定目录回退：项目未跑 setup（无 devflow.json/poolDir）但池库已按缺省落位时零配置可用；\n  // 只认库文件已存在，不替无台账项目凭空造库\n  if (!childEnv.POOL_DB) {\n    const conventional = join(process.cwd(), \"docs\", \"pool\");\n    if (existsSync(join(conventional, \"pool.db\"))) {\n      childEnv.POOL_DB = join(conventional, \"pool.db\");\n      childEnv.POOL_REPORT = join(conventional, \"pool-report.html\");\n      // debug#22：兜底采用必须让用户知道用了哪个库。只写 stderr——stdout 是 MCP stdio\n      //   协议通道，写任何提示都会污染 JSON-RPC 分帧。\n      console.error(`[devflow] 未配置池库路径（DEVFLOW_POOL_DB / .claude/devflow.json 的 poolDir 均未命中），已按约定目录兜底采用：${childEnv.POOL_DB}（该库文件已存在）`);\n    }\n  }\n}\n"
+  }
+ ],
+ "copy_files": [
+  {
+   "id": "regression-harness",
+   "src": "plugin-patches/harness.py",
+   "dest": "tests/edit-context-gate/harness.py",
+   "desc": "八条 fixture 回归（T1-T5 终态拦截 + T6/T7 跨仓不误拦 + T8 格式契约 + T9 kind 白名单）+ --reverse 反向验证。纯 Python 标准库。"
+  }
+ ]
+}

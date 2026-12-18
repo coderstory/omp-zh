@@ -14,3 +14,4 @@ docs/pool/
 evidence/
 tmp/
 backups/secrets.local.json
+__pycache__/

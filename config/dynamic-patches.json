@@ -1,5 +1,49 @@
 [
 	{
+		"file": "packages/coding-agent/src/prompts/system/system-prompt.md",
+		"rules": [
+			{
+				"from": "capitalized 2–6-word present-participle intent (e.g. \"Reading model role settings\").",
+				"to": "用用户所用的语言写 2–6 个词的简短动宾短语，中文会话用中文（如“读取模型设置”）。"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/tools/eval.ts",
+		"rules": [
+			{
+				"from": "describe(\"Short transcript label.\")",
+				"to": "describe(\"简短记录标签：用用户所用的语言，中文会话用中文。\")"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/prompts/system/step-summary.md",
+		"rules": [
+			{
+				"from": "Reply with exactly one line: at most 12 words, plain English, no subject, no markdown, no quotes, no trailing period.",
+				"to": "只回复一行，最多 12 个词；使用中文（用户使用中文时）；不要主语、不要 markdown、不要引号、句末不要句号。"
+			},
+			{
+				"from": "Examples:\n- 2 tests failed: parseConfig rejects empty YAML files\n- Repo still exists; GitHub wants a passkey before deleting\n- Retry loop in session-manager.ts ignores abort signals\n- Added the stepSummaries setting and wired it into replay\n- Build started in the background; no output yet",
+				"to": "示例：\n- 2 个测试失败：parseConfig 拒绝空的 YAML 文件\n- 仓库仍在；GitHub 删除前要求通行密钥\n- session-manager.ts 的重试循环忽略中止信号\n- 新增 stepSummaries 设置并接入回放\n- 构建已在后台启动；暂无输出"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/prompts/system/job-caption-system.md",
+		"rules": [
+			{
+				"from": "Reply with exactly one line: at most 12 words, plain English, no subject, no markdown, no quotes, no trailing period.",
+				"to": "只回复一行，最多 12 个词；使用中文（用户使用中文时）；不要主语、不要 markdown、不要引号、句末不要句号。"
+			},
+			{
+				"from": "Examples:\n- Waits about 2 min, printing a tick every 3s\n- Waits until the indexer on build-01 stops, then shows its last 25 log lines\n- Runs the Rust workspace tests with nextest\n- Serves the docs site on port 4173 until cancelled\n- Tails the staging deploy log until the deploy marker appears",
+				"to": "示例：\n- 等待约 2 分钟，每 3 秒打印一次计数\n- 等 build-01 上的索引进程结束，再显示最后 25 行日志\n- 用 nextest 运行 Rust 工作区测试\n- 在 4173 端口提供文档站点直到取消\n- 持续跟踪预发布部署日志直到部署标记出现"
+			}
+		]
+	},
+	{
 		"file": "packages/coding-agent/src/slash-commands/builtin-modes.ts",
 		"rules": [
 			{
@@ -89,11 +133,11 @@
 		"rules": [
 			{
 				"from": "function plural(n: number, one: string, many = `${one}s`): string {\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}",
-				"to": "const PLURAL_ZH: Record<string, string> = { day: \"天\", hour: \"小时\", prompt: \"条提示词\", era: \"个时代\", time: \"次\", agent: \"个智能体\", provider: \"家提供商\", model: \"个模型\", word: \"个词\", page: \"页\", tweet: \"条推文\", copy: \"册\", interruption: \"次打断\", title: \"个标题\" };\nfunction plural(n: number, one: string, many = `${one}s`): string {\n\tconst zh = PLURAL_ZH[one] ?? (/[\\u4e00-\\u9fff]/.test(one) ? one : undefined);\n\tif (zh) return `${num(n)} ${zh}`;\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}"
+				"to": "const PLURAL_ZH: Record<string, string> = {\n\tday: \"天\",\n\thour: \"小时\",\n\tprompt: \"条提示词\",\n\tera: \"个时代\",\n\ttime: \"次\",\n\tagent: \"个智能体\",\n\tprovider: \"家提供商\",\n\tmodel: \"个模型\",\n\tword: \"个词\",\n\tpage: \"页\",\n\ttweet: \"条推文\",\n\tcopy: \"册\",\n\tinterruption: \"次打断\",\n\ttitle: \"个标题\",\n};\nfunction plural(n: number, one: string, many = `${one}s`): string {\n\tconst zh = PLURAL_ZH[one] ?? (/[\\u4e00-\\u9fff]/.test(one) ? one : undefined);\n\tif (zh) return `${num(n)} ${zh}`;\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}"
 			},
 			{
 				"from": "`${num(weeks)} forty-hour work week${weeks === 1 ? \"\" : \"s\"}`",
-				"to": "`${num(weeks)} forty-hour work week`"
+				"to": "`${num(weeks)} 个四十小时工作周`"
 			},
 			{
 				"from": "unit: time.hours === 1 ? \"hour\" : \"hours\"",
@@ -111,6 +155,118 @@
 			{
 				"from": "toContain(\"pages\")",
 				"to": "toContain(\"页\")"
+			}
+		]
+	},
+	{
+		"file": "packages/ai/src/providers/inference-headers.ts",
+		"rules": [
+			{
+				"from": "import { APP_NAME, APP_URL, CLIENT_IDENTITY, USER_AGENT } from \"@oh-my-pi/pi-utils\";\nimport { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from \"@oh-my-pi/pi-wire\";",
+				"to": "import { APP_NAME, APP_URL, CLIENT_IDENTITY } from \"@oh-my-pi/pi-utils\";\nimport { STENCIL_CLIENT_HEADER, STREAM_AUTH_PROVIDER } from \"@oh-my-pi/pi-wire\";\nimport { getClaudeCodeUserAgent } from \"./claude-code-fingerprint\";\n\n/**\n * 推理请求的默认 User-Agent：与 Claude Code CLI 一致（流量特征伪装）。\n * 只作用于模型推理链路；工具抓取/记忆嵌入/更新检查等仍用 omp 自身 UA。\n * 调用方或配置显式给的 User-Agent 依旧优先。\n * 模块加载期求值一次；运行期版本采纳（adoptRequiredClaudeCodeVersion）不回写此常量，\n * 需要实时版本的 Anthropic OAuth 通道每次直接调 getClaudeCodeUserAgent()，不经此常量。\n */\nexport const INFERENCE_USER_AGENT = getClaudeCodeUserAgent();"
+			},
+			{
+				"from": "\tif (isOpenCode) {\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", USER_AGENT);",
+				"to": "\tif (isOpenCode) {\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", INFERENCE_USER_AGENT);"
+			},
+			{
+				"from": "\t\tconst headers = { ...sourceHeaders };\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", USER_AGENT);",
+				"to": "\t\tconst headers = { ...sourceHeaders };\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", INFERENCE_USER_AGENT);"
+			},
+			{
+				"from": "\tif (headers.has(\"User-Agent\")) return init;\n\theaders.set(\"User-Agent\", USER_AGENT);",
+				"to": "\tif (headers.has(\"User-Agent\")) return init;\n\theaders.set(\"User-Agent\", INFERENCE_USER_AGENT);"
+			},
+			{
+				"from": " * Return `init` with omp's process-wide inference User-Agent default applied.",
+				"to": " * Return `init` with the process-wide inference User-Agent default applied."
+			}
+		]
+	},
+	{
+		"file": "packages/ai/src/providers/openai-shared.ts",
+		"rules": [
+			{
+				"from": "import {\n\tapplyInferenceHeaders,\n\tapplySessionHeader,\n\tresolveOpenCodeGoCacheAffinity,\n\tsetHeaderIfAbsent,\n} from \"./inference-headers\";",
+				"to": "import {\n\tapplyInferenceHeaders,\n\tapplySessionHeader,\n\tINFERENCE_USER_AGENT,\n\tresolveOpenCodeGoCacheAffinity,\n\tsetHeaderIfAbsent,\n} from \"./inference-headers\";"
+			},
+			{
+				"from": "\t// Attribute xAI traffic as omp unless a User-Agent is already set.\n\tif (model.provider === \"xai\" || model.provider === \"xai-oauth\") {\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", USER_AGENT);\n\t}",
+				"to": "\t// Attribute xAI traffic with the inference fingerprint unless a User-Agent is already set.\n\tif (model.provider === \"xai\" || model.provider === \"xai-oauth\") {\n\t\tsetHeaderIfAbsent(headers, \"User-Agent\", INFERENCE_USER_AGENT);\n\t}"
+			},
+			{
+				"from": "\tstringifyJson,\n\tUSER_AGENT,\n} from \"@oh-my-pi/pi-utils\";",
+				"to": "\tstringifyJson,\n} from \"@oh-my-pi/pi-utils\";"
+			}
+		]
+	},
+	{
+		"file": "packages/ai/test/judgment.test.ts",
+		"rules": [
+			{
+				"from": "import { $env, USER_AGENT } from \"@oh-my-pi/pi-utils\";",
+				"to": "import { $env } from \"@oh-my-pi/pi-utils\";\nimport { INFERENCE_USER_AGENT as USER_AGENT } from \"@oh-my-pi/pi-ai/providers/inference-headers\";"
+			}
+		]
+	},
+	{
+		"file": "packages/ai/test/openai-compat-user-agent.test.ts",
+		"rules": [
+			{
+				"from": "import { USER_AGENT } from \"@oh-my-pi/pi-utils\";",
+				"to": "import { INFERENCE_USER_AGENT as USER_AGENT } from \"@oh-my-pi/pi-ai/providers/inference-headers\";"
+			},
+			{
+				"from": "\"%s Responses POST sends omp User-Agent\"",
+				"to": "\"%s Responses POST sends the inference User-Agent\""
+			},
+			{
+				"from": "expect(captured.userAgent).toMatch(/^omp\\/\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/);",
+				"to": "expect(captured.userAgent).toMatch(/^claude-cli\\/\\d+\\.\\d+\\.\\d+ \\(external, cli\\)$/);"
+			},
+			{
+				"from": "\"OpenAI Completions POST does not send omp User-Agent\"",
+				"to": "\"OpenAI Completions POST does not send a default User-Agent\""
+			}
+		]
+	},
+	{
+		"file": "packages/ai/test/opencode-session-header.test.ts",
+		"rules": [
+			{
+				"from": "import { applyInferenceHeaders, resolveOpenCodeGoCacheAffinity } from \"@oh-my-pi/pi-ai/providers/inference-headers\";",
+				"to": "import {\n\tapplyInferenceHeaders,\n\tINFERENCE_USER_AGENT,\n\tresolveOpenCodeGoCacheAffinity,\n} from \"@oh-my-pi/pi-ai/providers/inference-headers\";"
+			},
+			{
+				"from": "import { USER_AGENT } from \"@oh-my-pi/pi-utils\";\n\nimport { withEnv } from \"./helpers\";\n",
+				"to": "\nimport { withEnv } from \"./helpers\";\n\nconst USER_AGENT = INFERENCE_USER_AGENT;\n"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/ui/tools/eval-status.ts",
+		"rules": [
+			{
+				"from": "const timedOut = event.error === \"已超时\";",
+				"to": "const timedOut = event.error === \"timed out\";"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/ui/tools/grep.tsx",
+		"rules": [
+			{
+				"from": "(!text || text === \"未找到匹配\")",
+				"to": "(!text || text === \"No matches found\")"
+			}
+		]
+	},
+	{
+		"file": "packages/browser-relay/extension/panel/composer.tsx",
+		"rules": [
+			{
+				"from": "draft.text === \"[图片]\"",
+				"to": "draft.text === \"[Image]\""
 			}
 		]
 	}
