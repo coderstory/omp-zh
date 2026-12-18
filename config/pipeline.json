@@ -76,6 +76,8 @@
 		"^\\[backgrounded as ",
 		"^Image$",
 		"^Video$",
-		"^Usage$"
+		"^Usage$",
+		"^\"[a-z0-9-]+\"( \\| \"[a-z0-9-]+\")+$",
+		"^wr-[a-z0-9]+( [a-z]+)?$"
 	]
 }

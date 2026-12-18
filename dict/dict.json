@@ -11644,7 +11644,16 @@
 		"Usage: omp install <path | npm-spec | name@marketplace> [...]\n": "用法：omp install <path | npm-spec | name@marketplace> [...]\n",
 		"error: pass either text or --file, not both\n": "错误：text 与 --file 只能提供一个，不能同时提供\n",
 		"error: nothing speakable in the input\n": "错误：输入中没有可朗读内容\n",
-		"--account/--list select among OAuth accounts; this provider has none stored.\n": "--account/--list 用于选择 OAuth 账户；此提供商未存储任何账户。\n"
+		"--account/--list select among OAuth accounts; this provider has none stored.\n": "--account/--list 用于选择 OAuth 账户；此提供商未存储任何账户。\n",
+		"Saved resets exist only for Codex, Claude and omp pass accounts. Use --provider openai-codex, anthropic or stencil.": "已存重置只有 Codex、Claude 和 omp pass 账户才有。请用 --provider openai-codex、anthropic 或 stencil。",
+		"# Saved Codex, Claude and omp pass rate-limit resets per account, with each account's credential id\n  omp usage reset": "# 按账户列出 Codex、Claude 和 omp pass 已存的速率限制重置，附各账户的凭据 id\n  omp usage reset",
+		"Stencil Delta Tunnel": "Stencil 增量隧道",
+		"Send omp pass requests over one WebSocket per session, uploading only what changed since the previous request; falls back to HTTP when the server refuses it": "每个会话用一条 WebSocket 发送 omp pass 请求，只上传相对上一次请求变化的部分；服务端拒绝时回退到 HTTP",
+		"\". Use anthropic, openai-codex or stencil.": "\"。请用 anthropic、openai-codex 或 stencil。",
+		": the omp pass plan is not active, so no reset was spent.": "：omp pass 套餐未激活，因此没有消耗重置。",
+		": saved resets need an omp login, not an API key — run /login stencil.": "：已存重置需要 omp 登录，而不是 API 密钥——请运行 /login stencil。",
+		"Spotlight Model": "Spotlight 模型",
+		"Ranker used by Spotlight. For a custom endpoint, set its model ID in spotlight.model.": "Spotlight 使用的排序模型。自定义端点请在 spotlight.model 里填它的模型 ID。"
 	},
 	"overrides": {
 		"packages/coding-agent/src/modes/settings.ts::Prompt": "重发提示词",

@@ -87,7 +87,7 @@ async function runScript(script: string, args: string[]): Promise<number> {
 	return await proc.exited;
 }
 
-async function prepare(args: string[]): Promise<void> {
+async function prepare(args: string[]): Promise<string> {
 	const repo = argValue(args, "--repo") ?? DEFAULT_REPO;
 	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
 	const force = args.includes("--force");
@@ -130,10 +130,9 @@ async function prepare(args: string[]): Promise<void> {
 				log(`警告：无法连通上次同步点 ${prevHead.slice(0, 9)} 的提交历史，跳过变更审查报告`);
 			}
 		}
-		writeMarker(head);
 		applyTargetPatches();
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
-		return;
+		return head;
 	}
 	// 首次下载或 --force：直接在 target 目录 git clone（保留独立 .git）。
 	fs.rmSync(TARGET, { recursive: true, force: true });
@@ -160,9 +159,12 @@ async function prepare(args: string[]): Promise<void> {
 		console.error(new TextDecoder().decode(clone.stderr));
 		fail(`git clone 失败（请确认代理 ${proxy} 可用、可访问 ${url}）`);
 	}
-	writeMarker(new TextDecoder().decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout).trim());
+	const clonedHead = new TextDecoder()
+		.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
+		.trim();
 	applyTargetPatches();
 	log(`源码就绪：${TARGET}`);
+	return clonedHead;
 }
 
 const MARKER_FILE = path.join(ASSET_ROOT, "artifacts/last-sync.txt");
@@ -314,7 +316,7 @@ function status(): void {
 }
 
 async function runTests(args: string[]): Promise<number> {
-	const proc = Bun.spawn([BUN, "test", "test/pipeline.test.ts", ...args], {
+	const proc = Bun.spawn([BUN, "test", "test/pipeline.test.ts", "test/config-backup.test.ts", ...args], {
 		cwd: ASSET_ROOT,
 		env: { ...process.env, ...scriptEnv() },
 		stdout: "inherit",
@@ -329,8 +331,9 @@ async function auto(args: string[]): Promise<void> {
 	const noBuild = args.includes("--no-build");
 	const strict = args.includes("--strict");
 	const desktop = args.includes("--desktop");
-	await prepare(args);
+	const head = await prepare(args);
 	await pipelineTail(args, { noBuild, strict, desktop, withExtract: true });
+	writeMarker(head);
 	log("\n全自动流程完成。");
 }
 
@@ -341,9 +344,20 @@ async function auto(args: string[]): Promise<void> {
  */
 async function adapt(args: string[]): Promise<void> {
 	const prev = readMarker();
-	await prepare(args);
+	const head = await prepare(args);
 	if (!prev) {
-		fail("无上次同步基线（artifacts/last-sync.txt 不存在），请先成功跑一次 prepare 建立基线");
+		// 首次同步无基线：落标建立基线，本轮不做差分
+		writeMarker(head);
+		log(`已建立同步基线 ${head.slice(0, 9)}，下次 adapt 起做差分`);
+		await pipelineTail(args, {
+			noBuild: args.includes("--no-build"),
+			strict: args.includes("--strict"),
+			desktop: args.includes("--desktop"),
+			install: !args.includes("--desktop") && !args.includes("--no-install"),
+			withExtract: true,
+		});
+		log("\n适配流程完成（首轮建立基线）。");
+		return;
 	}
 	const mergeFile = path.join(ASSET_ROOT, "dict/translations.json");
 	if (fs.existsSync(mergeFile)) {
@@ -360,6 +374,8 @@ async function adapt(args: string[]): Promise<void> {
 		};
 		queue = artifact.pending.length;
 	}
+	// 差分成功才推进基线：中途失败重跑仍覆盖整段翻译面，不会静默漏项
+	writeMarker(head);
 	if (queue > 0) {
 		log(`\n还有 ${queue} 条新文案未翻译，已停下等待翻译：`);
 		log("  1. 在 Claude 会话中阅读 artifacts/new-strings.json（含原文与文件上下文）");
@@ -493,7 +509,7 @@ async function main(): Promise<void> {
 	const [cmd, ...rest] = process.argv.slice(2);
 	switch (cmd) {
 		case "prepare":
-			await prepare(rest);
+			writeMarker(await prepare(rest));
 			return;
 		case "diff":
 			await diffReport(rest);

@@ -179,4 +179,77 @@ describe("CLI 黑盒", () => {
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	}, 30_000);
+
+	test("translate --since 跳过上游已删文件、遵守 exempt 豁免", async () => {
+		const tmp = mkdtempSync(path.join(SOURCE_ROOT, "zh-cn-tmp-diff-"));
+		const rel = path.relative(SOURCE_ROOT, tmp).replaceAll("\\", "/");
+		const gitEnv = {
+			...process.env,
+			GIT_INDEX_FILE: path.join(tmp, "diff-index"),
+			GIT_AUTHOR_NAME: "test",
+			GIT_AUTHOR_EMAIL: "test@example.test",
+			GIT_COMMITTER_NAME: "test",
+			GIT_COMMITTER_EMAIL: "test@example.test",
+		};
+		const git = async (...args: string[]): Promise<string> => {
+			const proc = Bun.spawn(["git", ...args], { cwd: SOURCE_ROOT, env: gitEnv, stdout: "pipe", stderr: "pipe" });
+			const out = await new Response(proc.stdout).text();
+			const err = await new Response(proc.stderr).text();
+			if ((await proc.exited) !== 0) throw new Error(`git ${args.join(" ")} failed: ${err}`);
+			return out.trim();
+		};
+		const stage = async (file: string, text: string): Promise<void> => {
+			await Bun.write(file, text);
+			const blob = await git("hash-object", "-w", "--", file);
+			const r = path.relative(SOURCE_ROOT, file).replaceAll("\\", "/");
+			await git("update-index", "--add", "--cacheinfo", `100644,${blob},${r}`);
+		};
+		try {
+			await git("read-tree", "HEAD");
+			// 基线：一个稍后被删除的文件 + 一个稍后新增文案的文件
+			const doomed = path.join(tmp, "doomed.ts");
+			const kept = path.join(tmp, "kept.ts");
+			await stage(doomed, 'export const gone = "Doomed legacy label";\n');
+			await stage(kept, 'export const label = "Appearance";\n');
+			const baseline = await git("commit-tree", await git("write-tree"), "-m", "diff baseline");
+
+			// HEAD 侧：删掉 doomed.ts；kept.ts 新增散文 + 两类豁免串（协议枚举、CSS 类名）
+			await git("update-index", "--force-remove", "--", `${rel}/doomed.ts`);
+			rmSync(doomed, { force: true });
+			await stage(
+				kept,
+				'export const label = "Appearance";\n' +
+					'export const added = "Fresh untranslated label";\n' +
+					'export const api = \'"openai-completions" | "typesafe"\';\n' +
+					'export const cls = "wr-n on";\n',
+			);
+			const headTree = await git("write-tree");
+			const headCommit = await git("commit-tree", headTree, "-p", baseline, "-m", "diff head");
+			// 差分显式指定新版本提交与夹具 scope，不动真实 target 的 HEAD 与产物语义
+			const proc = Bun.spawn(
+				["bun", "scripts/translate.ts", "--since", baseline, "--head-ref", headCommit, "--scope", rel],
+				{
+					cwd: ASSET_ROOT,
+					env: { ...process.env, OMP_SOURCE_ROOT: SOURCE_ROOT },
+					stdout: "pipe",
+					stderr: "pipe",
+				},
+			);
+			const out = await new Response(proc.stdout).text();
+			const err = await new Response(proc.stderr).text();
+			expect(await proc.exited).toBe(0);
+			expect(out).toContain("new-strings:");
+			const queue = (await Bun.file(path.join(ASSET_ROOT, "artifacts/new-strings.json")).json()) as {
+				pending: { en: string }[];
+			};
+			const ens = queue.pending.map(p => p.en);
+			expect(ens).toContain("Fresh untranslated label");
+			expect(ens).not.toContain("Doomed legacy label");
+			expect(ens).not.toContain('"openai-completions" | "typesafe"');
+			expect(ens).not.toContain("wr-n on");
+			expect(err).toBe("");
+		} finally {
+			rmSync(tmp, { recursive: true, force: true });
+		}
+	}, 30_000);
 });

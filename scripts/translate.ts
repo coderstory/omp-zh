@@ -51,29 +51,45 @@ if (mergeIdx >= 0) {
 		console.error("--since 需要一个 git ref 参数（上次同步点，如提交哈希）");
 		process.exit(2);
 	}
-	const changed = (await $`git diff --name-only ${ref}..HEAD`.cwd(ROOT).quiet().text())
+	const headIdx = argv.indexOf("--head-ref");
+	const headRev = headIdx >= 0 ? (argv[headIdx + 1] ?? "HEAD") : "HEAD";
+	if (headIdx >= 0 && !argv[headIdx + 1]) {
+		console.error("--head-ref 需要一个 git ref 参数（差分对比的新版本，默认 HEAD）");
+		process.exit(2);
+	}
+	const changed = (await $`git diff --name-only ${ref}..${headRev}`.cwd(ROOT).quiet().text())
 		.split("\n")
 		.filter(Boolean);
-	const prefixes = cfg.scope.map((s) => s.replace(/\/+$/, ""));
+	const scopeIdx = argv.indexOf("--scope");
+	const scope = scopeIdx >= 0 ? (argv[scopeIdx + 1] ?? "").split(",").filter(Boolean) : cfg.scope;
+	if (scopeIdx >= 0 && scope.length === 0) {
+		console.error("--scope 需要至少一个文件或目录（逗号分隔）");
+		process.exit(2);
+	}
+	const prefixes = scope.map(s => s.replace(/\/+$/, ""));
 	const pending = new Map<string, { en: string; ctx: string[] }>();
+	const exemptRes = cfg.exempt.map(p => new RegExp(p));
 	let files = 0;
 	for (const rel of changed) {
 		if (!prefixes.some((p) => rel === p || rel.startsWith(`${p}/`))) continue;
 		if (!/\.(ts|tsx|txt)$/.test(rel)) continue;
 		const hasOld = (await $`git cat-file -e ${ref}:${rel}`.cwd(ROOT).quiet().nothrow()).exitCode === 0;
 		const oldText = hasOld ? await $`git show ${ref}:${rel}`.cwd(ROOT).quiet().text() : "";
-		const newText = await $`git show HEAD:${rel}`.cwd(ROOT).quiet().text();
+		const hasNew = (await $`git cat-file -e ${headRev}:${rel}`.cwd(ROOT).quiet().nothrow()).exitCode === 0;
+		if (!hasNew) continue; // 上游删除的文件：无新文案可提取
+		const newText = await $`git show ${headRev}:${rel}`.cwd(ROOT).quiet().text();
 		const oldSet = new Set(extractFromText(rel, oldText).map((c) => c.en));
 		for (const c of extractFromText(rel, newText)) {
 			if (oldSet.has(c.en)) continue;
 			if (dictLookup(dict, c.file, c.en) !== undefined) continue;
+			if (exemptRes.some(re => re.test(c.en))) continue;
 			const item = pending.get(c.en) ?? { en: c.en, ctx: [] };
 			item.ctx.push(`${c.file}:${c.line}`);
 			pending.set(c.en, item);
 		}
 		files++;
 	}
-	const head = (await $`git rev-parse HEAD`.cwd(ROOT).quiet().text()).trim();
+	const head = (await $`git rev-parse ${headRev}`.cwd(ROOT).quiet().text()).trim();
 	const out = path.join(ASSET_ROOT, "artifacts/new-strings.json");
 	await Bun.write(
 		out,
