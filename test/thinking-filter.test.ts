@@ -34,6 +34,13 @@ describe("stripThinkingBoilerplate（思考套话过滤）", () => {
 		expect(stripThinkingBoilerplate("先明确用户目标和已有信息，不臆测、不急着回答。")).toBe("");
 	});
 
+	test("「掌握/厘清」变体套话被滤掉（bug#54 漏判回归）", () => {
+		expect(stripThinkingBoilerplate("掌握现有信息。")).toBe("");
+		expect(stripThinkingBoilerplate("我应先厘清用户的真实诉求和已有信息。")).toBe("");
+		const text = "掌握现有信息。我先厘清用户真实意图，避免臆测；再确认 -pl 不可用并写入长期约定，随后保留根测试并继续。";
+		expect(stripThinkingBoilerplate(text)).toBe("再确认 -pl 不可用并写入长期约定，随后保留根测试并继续。");
+	});
+
 	test("含实质内容的思考原样保留（防误杀）", () => {
 		const text = "读取 scripts/apply.ts 确认替换逻辑。";
 		expect(stripThinkingBoilerplate(text)).toBe(text);
