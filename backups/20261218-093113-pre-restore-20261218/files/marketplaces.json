@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "marketplaces": [
+    {
+      "name": "dev-zcode-plugins",
+      "sourceType": "local",
+      "sourceUri": "D:\\project\\zcode-plugins",
+      "catalogPath": "C:\\Users\\e-Yunfei.Qian\\.omp\\plugins\\cache\\marketplaces\\dev-zcode-plugins\\marketplace.json",
+      "addedAt": "2026-12-17T09:50:49.844Z",
+      "updatedAt": "2026-12-17T13:43:12.328Z"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "tool": "omp-config-backup",
+  "createdAt": "2026-12-18T01:31:13.736Z",
+  "name": "20261218-093113-pre-restore-20261218",
+  "ompHome": "C:\\Users\\e-Yunfei.Qian\\.omp",
+  "categories": [
+    "config"
+  ],
+  "maxFileMb": 95,
+  "sources": [
+    {
+      "path": "agent/config.yml",
+      "kind": "file",
+      "files": 1,
+      "bytes": 1432
+    },
+    {
+      "path": "agent/settings.json",
+      "kind": "file",
+      "files": 1,
+      "bytes": 62
+    },
+    {
+      "path": "marketplaces.json",
+      "kind": "file",
+      "files": 1,
+      "bytes": 382
+    }
+  ],
+  "requiresDownload": [],
+  "redactedFiles": [],
+  "fileCount": 3,
+  "totalBytes": 1876,
+  "notes": [
+    "仅全局 ~/.omp 界面/行为配置；默认不含模型/供应商配置、安装的技能/插件（plugins、agent/skills）、会话历史与登录凭据。",
+    "文本密钥已脱敏为 __OMP_BACKUP_REDACTED__；原始值只存本地 secrets.local.json（gitignore）。",
+    "模型权重（agent/cache/tiny-models）不复制，记入 requiresDownload，还原时由 omp 重新下载。"
+  ]
+}

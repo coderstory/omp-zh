@@ -1,0 +1,48 @@
+# 模型角色路由（对应 Claude Code 的模型配置迁移）
+symbolPreset: unicode
+composer:
+  shape: pi
+theme:
+  dark: dark-terminal
+  light: light-gruvbox
+update:
+  auto: true
+setupVersion: 3
+autolearn:
+  enabled: true
+  autoContinue: true
+memory:
+  backend: mnemopi
+display:
+  stepSummaries: true
+compaction:
+  idleTimeoutSeconds: 120
+  idleThresholdTokens: 300000
+hideThinkingBlock: true
+astGrep:
+  enabled: true
+github:
+  enabled: true
+gitlab:
+  enabled: true
+disassembler:
+  backend: none
+edit:
+  mode: hashline
+  autoRepair:
+    enabled: true
+advisor:
+  enabled: true
+  syncBacklog: "3"
+statusLine:
+  separator: pipe
+  preset: minimal
+  showHookStatus: false
+tui:
+  textSizing: true
+  codeFrame: true
+mnemopi:
+  scoping: per-project
+  recallRelevance: on
+  proactiveLinking: true
+  llmMode: smol
