@@ -1,13 +1,13 @@
 ---
 name: github-api-push
-description: 推送本地提交到 GitHub。git push 报 not a git repository / 网络封 git 时用。先干净 MinGit 直推，不行走 REST API 重放。触发：push / 推送 / 同步 GitHub / push 失败。
+description: 推送本地提交到 GitHub。本机直推必败（系统 git 与 MinGit 均误报 not a git repository），直接走 REST API 重放，勿试直推。触发：push / 推送 / 同步 GitHub / push 失败。
 ---
 
 # GitHub 推送（直接执行，勿长篇排查）
 
 脚本：`scripts/replay_commits.py`（纯 stdlib，token 自动从 Windows 凭据库取，**绝不 echo token**）。
 
-## 直接推（首选，一条命令）
+## API 重放（唯一路线，一条命令；本机直推必败，勿试 git push / MinGit）
 
 ```bash
 python -I .claude/skills/github-api-push/scripts/replay_commits.py --mode auto --proxy http://127.0.0.1:10808
