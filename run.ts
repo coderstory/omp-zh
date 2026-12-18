@@ -87,6 +87,105 @@ async function runScript(script: string, args: string[]): Promise<number> {
 	return await proc.exited;
 }
 
+/** 读取 target 的 native 插件版本（packages/natives/package.json）。 */
+export function targetNativesVersion(): string | null {
+	try {
+		const pkg = JSON.parse(fs.readFileSync(path.join(TARGET, "packages/natives/package.json"), "utf8")) as {
+			version?: string;
+		};
+		return typeof pkg.version === "string" && pkg.version ? pkg.version : null;
+	} catch {
+		return null;
+	}
+}
+
+/** native .node 是否带有目标版本的版本戳（与 packages/natives/native/version-sentinel.js 同格式）。 */
+export function nativeAddonMatches(file: string, version: string): boolean {
+	if (!fs.existsSync(file)) return false;
+	const bytes = fs.readFileSync(file);
+	const needle = Buffer.from(`PI_NATIVES_VERSION_STAMP:${version}\0`, "utf8");
+	if (bytes.indexOf(needle) !== -1) return true;
+	// 旧版插件只有 legacy sentinel 导出名。
+	const legacy = `__piNativesV${version.replace(/[^A-Za-z0-9]/g, "_")}`;
+	return bytes.indexOf(Buffer.from(legacy, "utf8")) !== -1;
+}
+
+/** 下载与 target/packages/natives 版本一致的预编译 native 插件并覆盖。 */
+export async function syncNativeAddon(proxy: string): Promise<void> {
+	const version = targetNativesVersion();
+	if (!version) {
+		log("未找到 target/packages/natives/package.json 版本，跳过 native 插件同步");
+		return;
+	}
+	const addon = path.join(TARGET, "packages/natives/native/pi_natives.win32-x64.node");
+	if (nativeAddonMatches(addon, version)) {
+		log(`native 插件版本已匹配：${version}`);
+		return;
+	}
+	const pkg = "@oh-my-pi/pi-natives-win32-x64";
+	log(`native 插件版本不匹配，下载 ${pkg}@${version} …`);
+	const workDir = path.join(ASSET_ROOT, "tmp", "natives-sync");
+	fs.rmSync(workDir, { recursive: true, force: true });
+	fs.mkdirSync(workDir, { recursive: true });
+	const env: Record<string, string> = {
+		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
+	};
+	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+	const packed = await run([npm, "pack", `${pkg}@${version}`, "--silent"], { cwd: workDir, env });
+	if (packed.code !== 0) {
+		console.error(new TextDecoder().decode(packed.stderr));
+		fail(
+			`native 插件下载失败（${pkg}@${version}）。可手工下载并解包覆盖 ${addon}，或改走 Rust 编译（bun --cwd=packages/natives run build）`,
+		);
+	}
+	const tgz = fs.readdirSync(workDir).find(f => f.endsWith(".tgz"));
+	if (!tgz) fail("native 插件下载完成但未找到 .tgz 包");
+	const outDir = path.join(workDir, "out");
+	fs.mkdirSync(outDir, { recursive: true });
+	const untar = await run(["tar", "-xzf", tgz, "-C", "out"], { cwd: workDir });
+	if (untar.code !== 0) {
+		console.error(new TextDecoder().decode(untar.stderr));
+		fail("native 插件解包失败");
+	}
+	const extracted = path.join(outDir, "package", "pi_natives.win32-x64.node");
+	if (!fs.existsSync(extracted)) fail("native 插件包内未找到 pi_natives.win32-x64.node");
+	fs.copyFileSync(extracted, addon);
+	if (!nativeAddonMatches(addon, version)) fail(`native 插件覆盖后版本仍不匹配：${version}`);
+	log(`native 插件已同步：${version}`);
+}
+
+/** 同步 target 的依赖与 native 插件（上游更新后 package.json/bun.lock 或版本变化时）。 */
+export async function syncTargetEnvironment(
+	prevHead: string | null,
+	head: string,
+	proxy: string,
+): Promise<void> {
+	let depsChanged = prevHead === null;
+	if (prevHead && prevHead !== head) {
+		const diff = await run(["git", "-C", TARGET, "diff", "--name-only", prevHead, head], { cwd: ASSET_ROOT });
+		if (diff.code !== 0) {
+			depsChanged = true;
+		} else {
+			const files = new TextDecoder()
+				.decode(diff.stdout)
+				.split(/\r?\n/)
+				.map(line => line.trim())
+				.filter(Boolean);
+			depsChanged = files.some(file => file === "package.json" || file === "bun.lock");
+		}
+	}
+	if (depsChanged || !fs.existsSync(path.join(TARGET, "node_modules"))) {
+		log("同步 target 依赖（bun install --frozen-lockfile）…");
+		const install = await run([BUN, "install", "--frozen-lockfile"], { cwd: TARGET });
+		if (install.code !== 0) {
+			console.error(new TextDecoder().decode(install.stderr));
+			fail("target 依赖安装失败");
+		}
+	}
+	await syncNativeAddon(proxy);
+}
+
 async function prepare(args: string[]): Promise<string> {
 	const repo = argValue(args, "--repo") ?? DEFAULT_REPO;
 	const ref = argValue(args, "--ref") ?? DEFAULT_REF;
@@ -131,6 +230,7 @@ async function prepare(args: string[]): Promise<string> {
 			}
 		}
 		applyTargetPatches();
+		await syncTargetEnvironment(prevHead || null, head, proxy);
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
 		return head;
 	}
@@ -163,6 +263,7 @@ async function prepare(args: string[]): Promise<string> {
 		.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
 		.trim();
 	applyTargetPatches();
+	await syncTargetEnvironment(null, clonedHead, proxy);
 	log(`源码就绪：${TARGET}`);
 	return clonedHead;
 }
