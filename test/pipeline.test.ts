@@ -252,4 +252,16 @@ describe("CLI 黑盒", () => {
 			rmSync(tmp, { recursive: true, force: true });
 		}
 	}, 30_000);
+
+	test("verify --base 传不存在的引用：退 2 且报中文原因，不静默跳过守恒", async () => {
+		const proc = Bun.spawn(["bun", "scripts/verify.ts", "--base", "nosuchref123"], {
+			cwd: ASSET_ROOT,
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+		expect(await proc.exited).toBe(2);
+		expect(err).toContain("verify: --base 指定的引用不存在");
+		expect(out).not.toContain("placeholder conservation:");
+	}, 30_000);
 });
