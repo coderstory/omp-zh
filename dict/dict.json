@@ -713,7 +713,7 @@
 		"Request speed": "请求速度",
 		"Request cost": "请求费用",
 		"Step Summaries": "步骤摘要",
-		"Caption each tool-calling step in plain English above its usage row; a step of reads folded into a read group has no row of its own and stays uncaptioned. Each caption sends a small request to the tiny role's model, which may be another provider unless models.offline is on. The request carries the step's text and its tool calls and results, but not your request or the model's thinking.": "在每个工具调用步骤的用量行上方用简明英文写一句说明；并入读取组的读取步骤没有自己的行，也不写说明。每条说明会向 tiny 角色的模型发一个小请求，未开 models.offline 时可能是另一家提供商。请求携带该步骤的文本及其工具调用与结果，但不含你的请求或模型的思考。",
+		"Caption each tool-calling step in plain English above its usage row; a step of reads folded into a read group has no row of its own and stays uncaptioned. Each caption sends a small request to the tiny role's model, which may be another provider unless models.offline is on. The request carries the step's text and its tool calls and results, but not your request or the model's thinking.": "在每个工具调用步骤的用量行上方用简明中文写一句说明（用户使用其他语言时跟随用户语言）；并入读取组的读取步骤没有自己的行，也不写说明。每条说明会向 tiny 角色的模型发一个小请求，未开 models.offline 时可能是另一家提供商。请求携带该步骤的文本及其工具调用与结果，但不含你的请求或模型的思考。",
 		"Cache Miss Marker": "缓存未命中标记",
 		"Show a divider after an assistant turn whose request lost (missed) the prompt cache": "助手轮次的请求未命中提示词缓存时，在其后显示分隔线",
 		"Shell Visualization": "Shell 可视化",

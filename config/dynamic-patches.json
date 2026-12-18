@@ -5,6 +5,19 @@
 			{
 				"from": "capitalized 2–6-word present-participle intent (e.g. \"Reading model role settings\").",
 				"to": "用用户所用的语言写 2–6 个词的简短动宾短语，中文会话用中文（如“读取模型设置”）。"
+			},
+			{
+				"from": "You are omp's trusted coding assistant.",
+				"to": "You are omp's trusted coding assistant.\n\n# Language\n- Think and reply in the user's current language; a Chinese conversation means Chinese thinking and Chinese replies. Keep code, identifiers, paths, commands and protocol strings verbatim."
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/prompts/system/subagent-system-prompt.md",
+		"rules": [
+			{
+				"from": "⁂ Coop\nYou are operating on a piece of work assigned to you by the main agent.",
+				"to": "⁂ Language\nThink and reply in the user's current language; a Chinese conversation means Chinese thinking and Chinese replies. Keep code, identifiers, paths, commands and protocol strings verbatim.\n\n⁂ Coop\nYou are operating on a piece of work assigned to you by the main agent."
 			}
 		]
 	},
