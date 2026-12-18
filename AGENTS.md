@@ -96,3 +96,34 @@ bun run.ts all | auto | diff | patch | status
 - 黑盒前提：`pipeline.test.ts` 需 `target/` 已 `prepare`（含 git HEAD）且 `dict.json` 含 `Appearance→外观`，夹具在 `target/` 下用 `mkdtempSync` 创建并在 `finally` 清理，不触碰真实源码与词典；`config-backup.test.ts` 无 target 依赖，独立 home + 备份目录均在临时目录。
 - 输出契约依赖：`apply` 幂等输出含 `idempotent`；`verify` 输出 `placeholder conservation: N violations`；`translate --merge` 违例输出 `拒绝回填`。改这些文案时同步更新测试。
 - 发布前手动验证：`bun run.ts verify --strict`、`bun run.ts test`、`bun run.ts build`（或 `adapt`）。`run.ts` 编排、`patch-target.ts`、`dynamic-patches.json` 与构建步骤目前无自动化测试覆盖。
+
+## AI 开发作业纪律
+
+> 开发流程权威在 devflow 插件：新任务先走 `ask` skill（分诊→定级→路由→卡片管控→收口）；模块完结执行 `consolidate` 沉淀总结会；子任务只允许派给 8 个内置具名角色 + 项目 `.claude/agent-whitelist` 登记角色（白名单 hook 硬约束）。本节只记录本项目特有的约定：
+
+### 本项目构建 / 测试入口
+唯一构建入口 `bun run.ts build`（Windows：`run.bat build`；`adapt`/`auto`/`all` 编排同款）；测试 `bun run.ts test`。禁绕过：直接 `bun build`、`bun run build`、进 `target/` 手跑 `bun --cwd=packages/... run build`（bash-gate 拦截）。`target/` 是 prepare 维护的上游同步面，禁手改；汉化改写一律走 `apply`/`patch-target` 流水线。
+
+> 构建入口已登记 `.devflow/order-gate.json` 的 `buildEntries`（run.ts / run.bat）；受保护路径 `target/`、`docs/pool/` 登记 `protectedPaths`（指令门禁当前 enabled=false，未启用零开销）。
+
+### 本项目卡片与证据路径
+文档台账：PRD / tech / audit 卡入池 MCP docs 表（`doc_save` 写、`doc_get` 取全文），不落 md；池台账 `docs/pool/`（pool.db + pool-report.html + pool-state.json）。证据归档 `evidence/`（采集用 `.claude/hooks/evidence-capture.sh <slug> -- <命令>`）。环境文档：无（纯 CLI 流水线，无需跑起来验证的环境）。汉化方案与批次记录在 `docs/PLAN.md`；文档规范见 `docs/DOCS-CONVENTIONS.md`。
+
+### 本项目环境分支纪律
+本项目无环境分支（单仓 main，无 sit/uat），环境分支门禁按哨兵配置不生效；如未来引入环境分支，重跑 ops setup 更新名单。
+
+### 本项目检查点提交约定
+长任务每环节 `wip:` 检查点，收尾 squash 为单个功能 commit（沿用本仓约定式前缀 `feat/fix/chore/docs`，scope 如 `patch`/`pipeline`/`skill`）。代码提交须带 `[pool:need:N]`/`[pool:bug:N]`/`[pool:debt:N]` + `Tests:`/`Evidence:` 三件套（commit-msg 钩子硬门；chore/docs/wip/style 前缀豁免）。
+
+### 内建能力（setup 生成）
+
+- 接口级 E2E（`autoTestCapability`）：off｜项目适用性：不启用（无后端服务）
+- 前端 E2E（`webE2E.mode`）：off｜不启用（非前端工程）
+- guance（`guanceCapability`）：off｜不启用（无日志平台）
+- 审计增强：功能完成后多轮深审（`audit` · pdca）；范围漂移 `code-reviewer` · scope-drift
+- 合并审计适用性：不启用（非 Java 后端、无 release/uat/sit 分支结构）
+- 本项目适配槽位：测试环境=无（bun test 本地即全量）｜DB schema 知识库=无｜safe-write：控制平面文件（`.claude/devflow.json`、`.devflow/order-gate.json`）用 Bash 安装面写入
+
+### 宿主注记
+
+主客户端 omp：门禁与纪律注入走插件 TS 扩展桥（`hooks/pre/devflow.ts` → `hosts/omp/extension/index.ts`），不读 `.claude/settings.json` 钩子协议；池 MCP（`.omp-plugin/plugin.json`）按会话 cwd 读 `.claude/devflow.json` 的 `poolDir` 推库路径。派发角色用裸名（developer 等 8 角色）；外来角色 scout/task/sonic/reviewer/security-reviewer 已登记 `.claude/agent-whitelist`。lessons 目录 `.claude/lessons/`。git 钩子四件套在 `.git/hooks/`（与客户端无关）。插件更新后 hooks/扩展需重启会话生效。
