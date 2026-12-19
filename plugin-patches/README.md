@@ -17,6 +17,7 @@ python plugin-patches/replay.py --check    # 只检查是否已应用，不写�
 ```
 
 幂等：已应用跳过；锚点失配（上游改了结构）**报错退出**，绝不静默放过，需人工核对 devflow.json。
+注：launcher 兜底（pool_mcp_launch 约定目录回退）已随上游 0.49.21（bug#31 omp Windows 适配）内置等价实现，该条目 2026-12-19 人工核对后退役；devflow.json 现余三项：门禁实时投影 / task_bind 删快照 / 回归夹具。
 应用后自检：`python <插件目录>/tests/edit-context-gate/harness.py`（`--reverse` 反向验证）。
 
 **开工自检（已落地）**：`.omp/extensions/plugin-patch-selfcheck.ts` 在每次会话启动时跑

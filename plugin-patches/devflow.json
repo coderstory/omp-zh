@@ -1,5 +1,5 @@
 {
- "_comment": "devflow 插件门禁修复持久资产（debt#15/#20）。插件升级会整目录替换 cache，修复丢失。升级后跑一次 `python plugin-patches/replay.py` 即可恢复全部修复与回归。声明式 from/to 锚点替换：to 已在=幂等跳过；from 不在且 to 不在=锚点失配报错（上游改了结构，需人工核对）。见 replay.py 头注释与回单。禁硬编码版本号——replay 自动定位最新插件目录。",
+ "_comment": "devflow 插件门禁修复持久资产（debt#15/#20）。插件升级会整目录替换 cache，修复丢失。升级后跑一次 `python plugin-patches/replay.py` 即可恢复全部修复与回归。声明式 from/to 锚点替换：to 已在=幂等跳过；from 不在且 to 不在=锚点失配报错（上游改了结构，需人工核对）。见 replay.py 头注释与回单。禁硬编码版本号——replay 自动定位最新插件目录。launcher 兜底已随上游 0.49.21（bug#31 omp Windows 适配）内置等价实现（含约定目录回退与绝对路径修正），本地条目 2026-12-19 人工核对后退役；现余三项：门禁实时投影、task_bind 删快照、回归夹具。",
  "plugin_glob": "dev-zcode-plugins___devflow___*",
  "patches": [
   {
@@ -15,13 +15,6 @@
    "desc": "删掉 task_bind 写 context.json status 快照的三行（唯一读方就是本闸，已改读实时投影，快照不再需要且会过期误导）。",
    "from": "    # 查态失败/analysis/无条目不写字段（闸侧无 status=放行，fail-open）\n    st = locals().get(\"cur\", \"\")\n    if st: data[\"status\"] = st\n",
    "to": ""
-  },
-  {
-   "id": "launcher-project-root-fallback",
-   "file": "tools/pool_mcp_launch.mjs",
-   "desc": "池 MCP 启动器兜底链末尾加项目根探测：DEVFLOW_POOL_DB/devflow.json poolDir/manifest env 都落空后，项目根存在 docs/pool/pool.db 则采用（零配置可用，只认库已存在）。debug#22：兜底采用时向 stderr 打一行中文提示说明采用的库路径与原因（stdout 是 MCP stdio 协议通道，禁污染）。",
-   "from": "    } catch {} // 解析失败继续下一条候选；全失败 → manifest env 缺省（不猜路径）\n  }\n}\n",
-   "to": "    } catch {} // 解析失败继续下一条候选；全失败 → manifest env 缺省（不猜路径）\n  }\n  // 约定目录回退：项目未跑 setup（无 devflow.json/poolDir）但池库已按缺省落位时零配置可用；\n  // 只认库文件已存在，不替无台账项目凭空造库\n  if (!childEnv.POOL_DB) {\n    const conventional = join(process.cwd(), \"docs\", \"pool\");\n    if (existsSync(join(conventional, \"pool.db\"))) {\n      childEnv.POOL_DB = join(conventional, \"pool.db\");\n      childEnv.POOL_REPORT = join(conventional, \"pool-report.html\");\n      // debug#22：兜底采用必须让用户知道用了哪个库。只写 stderr——stdout 是 MCP stdio\n      //   协议通道，写任何提示都会污染 JSON-RPC 分帧。\n      console.error(`[devflow] 未配置池库路径（DEVFLOW_POOL_DB / .claude/devflow.json 的 poolDir 均未命中），已按约定目录兜底采用：${childEnv.POOL_DB}（该库文件已存在）`);\n    }\n  }\n}\n"
   }
  ],
  "copy_files": [
