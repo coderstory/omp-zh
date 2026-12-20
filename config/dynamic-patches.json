@@ -142,36 +142,6 @@
 		]
 	},
 	{
-		"file": "packages/coding-agent/src/modes/view-model/overlays/wrapped.ts",
-		"rules": [
-			{
-				"from": "function plural(n: number, one: string, many = `${one}s`): string {\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}",
-				"to": "const PLURAL_ZH: Record<string, string> = {\n\tday: \"天\",\n\thour: \"小时\",\n\tprompt: \"条提示词\",\n\tera: \"个时代\",\n\ttime: \"次\",\n\tagent: \"个智能体\",\n\tprovider: \"家提供商\",\n\tmodel: \"个模型\",\n\tword: \"个词\",\n\tpage: \"页\",\n\ttweet: \"条推文\",\n\tcopy: \"册\",\n\tinterruption: \"次打断\",\n\ttitle: \"个标题\",\n};\nfunction plural(n: number, one: string, many = `${one}s`): string {\n\tconst zh = PLURAL_ZH[one] ?? (/[\\u4e00-\\u9fff]/.test(one) ? one : undefined);\n\tif (zh) return `${num(n)} ${zh}`;\n\treturn `${num(n)} ${n === 1 ? one : many}`;\n}"
-			},
-			{
-				"from": "`${num(weeks)} forty-hour work week${weeks === 1 ? \"\" : \"s\"}`",
-				"to": "`${num(weeks)} 个四十小时工作周`"
-			},
-			{
-				"from": "unit: time.hours === 1 ? \"hour\" : \"hours\"",
-				"to": "unit: \"小时\""
-			},
-			{
-				"from": "{ label: \"please\", value: voice.please / most, text: num(voice.please) },",
-				"to": "{ label: \"请\", value: voice.please / most, text: num(voice.please) },"
-			}
-		]
-	},
-	{
-		"file": "packages/coding-agent/test/wrapped-deck.test.ts",
-		"rules": [
-			{
-				"from": "toContain(\"pages\")",
-				"to": "toContain(\"页\")"
-			}
-		]
-	},
-	{
 		"file": "packages/ai/src/providers/inference-headers.ts",
 		"rules": [
 			{

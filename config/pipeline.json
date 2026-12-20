@@ -63,8 +63,7 @@
 		"packages/coding-agent/test/slash-commands",
 		"packages/coding-agent/test/cli",
 		"packages/coding-agent/test/cli-command-metadata.test.ts",
-		"packages/utils/test/cli-help.test.ts",
-		"packages/coding-agent/test/wrapped-deck.test.ts"
+		"packages/utils/test/cli-help.test.ts"
 	],
 	"exempt": [
 		"^\\s*\\[[A-Z_]+\\]\\s*$",
@@ -78,6 +77,10 @@
 		"^Video$",
 		"^Usage$",
 		"^\"[a-z0-9-]+\"( \\| \"[a-z0-9-]+\")+$",
-		"^wr-[a-z0-9]+( [a-z]+)?$"
+		"^wr-[a-z0-9]+( [a-z]+)?$",
+		"^'[a-z0-9_-]+'( \\| '[a-z0-9_-]+')+$",
+		"^[A-Z][a-z]+(?:[A-Z][A-Za-z0-9]*)+(?:\\[\\])?$",
+		"^\\[[a-z]+(\\|[a-z]+)+\\]$",
+		"^```[a-z]*\\n$"
 	]
 }
