@@ -90,6 +90,43 @@ export async function mapLimit<T, R>(
 	return out;
 }
 
+/** 原子写替换各步骤的可注入实现（单测可传入自构造对象记录调用，不依赖真实文件锁）。 */
+export interface ReplaceOps {
+	rename(tmp: string, file: string): void;
+	copy(tmp: string, file: string): void;
+	remove(tmp: string): void;
+	sleep(ms: number): void;
+}
+
+const defaultReplaceOps: ReplaceOps = {
+	rename: (tmp, file) => fs.renameSync(tmp, file),
+	copy: (tmp, file) => fs.copyFileSync(tmp, file),
+	remove: tmp => fs.rmSync(tmp, { force: true }),
+	sleep: ms => Bun.sleepSync(ms),
+};
+
+/**
+ * 改名替换目标文件：Windows 上目标被杀毒、索引或代理宿主的改动跟踪进程占用时，
+ * rename 覆盖会报 EPERM/EBUSY。先按 50/100/200/400ms 退避重试最多 4 次；
+ * 仍失败则直接拷贝内容并删除临时文件（放弃这一刻的原子性，但内容已完整写入）。
+ */
+export function renameReplacing(tmp: string, file: string, ops: ReplaceOps = defaultReplaceOps): void {
+	const delays = [50, 100, 200, 400];
+	for (let attempt = 0; ; attempt++) {
+		try {
+			ops.rename(tmp, file);
+			return;
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			if (code !== "EPERM" && code !== "EBUSY") throw err;
+			if (attempt >= delays.length) break;
+			ops.sleep(delays[attempt]);
+		}
+	}
+	ops.copy(tmp, file);
+	ops.remove(tmp);
+}
+
 let tmpSeq = 0;
 /** 原子写文本：同目录临时文件 → rename（同盘 rename 在 Windows/POSIX 均为原子替换）。 */
 export async function writeAtomic(file: string, text: string): Promise<void> {
@@ -98,7 +135,7 @@ export async function writeAtomic(file: string, text: string): Promise<void> {
 	const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
 	try {
 		await Bun.write(tmp, text);
-		fs.renameSync(tmp, file);
+		renameReplacing(tmp, file);
 	} catch (err) {
 		fs.rmSync(tmp, { force: true });
 		throw err;
@@ -114,7 +151,7 @@ export function writeAtomicSync(file: string, text: string): void {
 	const tmp = `${file}.${process.pid}.${++tmpSeq}.tmp`;
 	try {
 		fs.writeFileSync(tmp, text);
-		fs.renameSync(tmp, file);
+		renameReplacing(tmp, file);
 	} catch (err) {
 		fs.rmSync(tmp, { force: true });
 		throw err;

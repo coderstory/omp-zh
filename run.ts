@@ -38,10 +38,25 @@ interface RunResult {
 	readonly stderr: Uint8Array;
 }
 
+/** 子进程环境：以 process.env 为基础，把 bun 所在目录放到 PATH 最前（本机 bun 不在 PATH 时，上游脚本裸调 bun/bunx 才能找到），再合并 extra。 */
+export function childEnv(extra: Record<string, string> = {}): Record<string, string> {
+	const env = Object.fromEntries(
+		Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined),
+	);
+	const bunDir = path.dirname(BUN);
+	// Windows 环境变量名大小写不敏感：改既有的那个键，避免同时出现 Path 与 PATH
+	const pathKey = Object.keys(env).find(k => k.toLowerCase() === "path") ?? "PATH";
+	const dirs = (env[pathKey] ?? "").split(path.delimiter).filter(Boolean);
+	const first = dirs[0] ?? "";
+	const atFront = process.platform === "win32" ? first.toLowerCase() === bunDir.toLowerCase() : first === bunDir;
+	if (!atFront) env[pathKey] = [bunDir, ...dirs].join(path.delimiter);
+	return { ...env, ...extra };
+}
+
 async function run(cmd: string[], opts: { cwd?: string; env?: Record<string, string> } = {}): Promise<RunResult> {
 	const proc = Bun.spawn(cmd, {
 		cwd: opts.cwd ?? ASSET_ROOT,
-		env: { ...process.env, ...(opts.env ?? {}) },
+		env: { ...childEnv(), ...(opts.env ?? {}) },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -83,7 +98,7 @@ function scriptEnv(): Record<string, string> {
 async function spawnInherit(cmd: string[], env: Record<string, string>): Promise<number> {
 	const proc = Bun.spawn(cmd, {
 		cwd: ASSET_ROOT,
-		env: { ...process.env, ...env },
+		env: { ...childEnv(), ...env },
 		stdout: "inherit",
 		stderr: "inherit",
 		stdin: "inherit",
@@ -155,10 +170,7 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 	const workDir = path.join(ASSET_ROOT, "tmp", "natives-sync");
 	fs.rmSync(workDir, { recursive: true, force: true });
 	fs.mkdirSync(workDir, { recursive: true });
-	const env: Record<string, string> = {
-		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
-		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
-	};
+	const env = childEnv(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {});
 	const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 	let packVersion = version;
 	let packed = await run([npm, "pack", `${pkg}@${version}`, "--silent"], { cwd: workDir, env });
@@ -220,27 +232,42 @@ export async function syncNativeAddon(proxy: string): Promise<void> {
 	fs.rmSync(workDir, { recursive: true, force: true });
 }
 
-/** 同步 target 的依赖与 native 插件（上游更新后 package.json/bun.lock 或版本变化时）。 */
-export async function syncTargetEnvironment(
-	prevHead: string | null,
-	head: string,
-	proxy: string,
-): Promise<void> {
-	let depsChanged = prevHead === null;
-	if (prevHead && prevHead !== head) {
-		const diff = await run(["git", "-C", TARGET, "diff", "--name-only", prevHead, head], { cwd: ASSET_ROOT });
-		if (diff.code !== 0) {
-			depsChanged = true;
-		} else {
-			const files = new TextDecoder()
-				.decode(diff.stdout)
-				.split(/\r?\n/)
-				.map(line => line.trim())
-				.filter(Boolean);
-			depsChanged = files.some(file => file === "package.json" || file === "bun.lock");
-		}
+/** 上次按锁文件装好依赖时的 target 头：放在 node_modules 里，目录被删或被全新克隆替换时一并消失，自然触发重装。 */
+const DEPS_HEAD_FILE = path.join(TARGET, "node_modules", ".omp-zh-deps-head");
+
+/** 依赖是否需要重装：取不到差异清单（changed 为 null）时保守重装。 */
+export function depsOutOfDate(base: string | null, head: string, changed: string[] | null): boolean {
+	if (!base) return true;
+	if (base === head) return false;
+	if (!changed) return true;
+	return changed.some(file => file === "package.json" || file === "bun.lock");
+}
+
+function readDepsHead(): string | null {
+	try {
+		return fs.readFileSync(DEPS_HEAD_FILE, "utf8").trim() || null;
+	} catch {
+		return null;
 	}
-	if (depsChanged || !fs.existsSync(path.join(TARGET, "node_modules"))) {
+}
+
+function writeDepsHead(rev: string): void {
+	fs.mkdirSync(path.dirname(DEPS_HEAD_FILE), { recursive: true });
+	writeAtomicSync(DEPS_HEAD_FILE, `${rev}\n`);
+}
+
+/** 同步 target 的依赖与 native 插件：是否重装依赖看 node_modules 里的依赖同步记录（没有记录、目录不存在，或 package.json/bun.lock 自上次安装后变过才重装）。 */
+export async function syncTargetEnvironment(head: string, proxy: string): Promise<void> {
+	const base = readDepsHead();
+	let changed: string[] | null = null;
+	if (base && base !== head) {
+		const diff = await run(["git", "-C", TARGET, "diff", "--name-only", base, head], { cwd: ASSET_ROOT });
+		changed =
+			diff.code === 0
+				? new TextDecoder().decode(diff.stdout).split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+				: null;
+	}
+	if (depsOutOfDate(base, head, changed) || !fs.existsSync(path.join(TARGET, "node_modules"))) {
 		log("同步 target 依赖（bun install --frozen-lockfile）…");
 		const install = await run([BUN, "install", "--frozen-lockfile"], { cwd: TARGET });
 		if (install.code !== 0) {
@@ -248,6 +275,7 @@ export async function syncTargetEnvironment(
 			fail("target 依赖安装失败");
 		}
 	}
+	writeDepsHead(head);
 	await syncNativeAddon(proxy);
 }
 
@@ -298,7 +326,7 @@ async function prepare(args: string[]): Promise<string> {
 			}
 		}
 		applyTargetPatches();
-		await syncTargetEnvironment(prevHead || null, head, proxy);
+		await syncTargetEnvironment(head, proxy);
 		log(`源码已同步：${TARGET}（已重置到 ${repo}@${ref}）`);
 		return head;
 	}
@@ -332,7 +360,7 @@ async function prepare(args: string[]): Promise<string> {
 		.decode((await run(["git", "-C", TARGET, "rev-parse", "HEAD"], { cwd: ASSET_ROOT })).stdout)
 		.trim();
 	applyTargetPatches();
-	await syncTargetEnvironment(null, clonedHead, proxy);
+	await syncTargetEnvironment(clonedHead, proxy);
 	log(`源码就绪：${TARGET}`);
 	return clonedHead;
 }
@@ -360,11 +388,10 @@ function buildGitEnv(proxy: string): { gitProxy: string[]; env: Record<string, s
 		"-c",
 		"core.compression=0",
 	];
-	const env: Record<string, string> = {
-		...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+	const env = childEnv({
 		GIT_TERMINAL_PROMPT: "0",
 		...(proxy ? { HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy } : {}),
-	};
+	});
 	return { gitProxy, env };
 }
 
@@ -454,7 +481,7 @@ async function diffReport(args: string[]): Promise<void> {
 	const { gitProxy, env } = buildGitEnv(resolveProxy(args));
 	const marker = readMarker();
 	if (!marker) {
-		log("无上次同步记录（artifacts/last-sync.txt 不存在），请先 prepare");
+		log("无上次同步记录（artifacts/last-sync.txt 不存在），请先运行 bun run.ts adapt 建立基线");
 		return;
 	}
 	const head = await gitText(["rev-parse", "HEAD"], env);
@@ -509,32 +536,42 @@ async function auto(args: string[]): Promise<void> {
 	log("\n全自动流程完成。");
 }
 
+/** 某提交是否还在当前 target 里（--force 重新克隆后，旧基线指向的提交就不存在了）。 */
+async function commitExists(rev: string): Promise<boolean> {
+	const r = await run(["git", "-C", TARGET, "cat-file", "-e", `${rev}^{commit}`], { cwd: ASSET_ROOT });
+	return r.code === 0;
+}
+
 /**
- * 适配流程（推荐，替代 auto + CI）：同步 → 变更审查报告 → 差分新文案队列 →
- * 翻译门禁（有未翻新文案即停下，交给 Claude 会话内直接翻译）→ 合并词典 →
- * 应用 → 校验 → 测试 → 构建。词典补齐后重跑本命令即可继续。
+ * 适配流程（推荐，替代 auto + CI）：同步 → 变更审查报告 → 合并词典 → 差分新文案队列 →
+ * 翻译门禁（有未翻新文案即停下，交给 Claude 会话内直接翻译）→
+ * 应用 → 校验 → 测试 → 构建。无基线（首次同步，或基线指向的提交已不存在）时本轮不做差分，流程跑完才建立基线。
+ * 词典补齐后重跑本命令即可继续。
  */
 async function adapt(args: string[]): Promise<void> {
-	const prev = readMarker();
+	const recorded = readMarker();
 	const head = await prepare(args);
-	if (!prev) {
-		// 首次同步无基线：落标建立基线，本轮不做差分
-		writeMarker(head);
-		log(`已建立同步基线 ${head.slice(0, 9)}，下次 adapt 起做差分`);
-		await pipelineTail(args, {
-			noBuild: args.includes("--no-build"),
-			strict: args.includes("--strict"),
-			desktop: args.includes("--desktop"),
-			install: !args.includes("--desktop") && !args.includes("--no-install"),
-			withExtract: true,
-		});
-		log("\n适配流程完成（首轮建立基线）。");
-		return;
+	let prev = recorded;
+	if (prev && !(await commitExists(prev))) {
+		log(`同步基线 ${prev.slice(0, 9)} 在当前源码中不存在（可能被 --force 重新克隆），本轮按无基线处理`);
+		prev = null;
 	}
 	const mergeFile = path.join(ASSET_ROOT, "dict/translations.json");
 	if (fs.existsSync(mergeFile)) {
 		const code = await runScript("translate.ts", ["--merge", mergeFile]);
 		if (code !== 0) fail("词典合并失败（占位符守恒违例，见上方明细）", code);
+	}
+	const tailOptions = {
+		noBuild: args.includes("--no-build"),
+		strict: args.includes("--strict"),
+		desktop: args.includes("--desktop"),
+		install: !args.includes("--desktop") && !args.includes("--no-install"),
+	};
+	if (!prev) {
+		log("\n无同步基线：本轮不做差分，流程跑完后建立基线");
+		await advanceBaseline(0, head, () => pipelineTail(args, { ...tailOptions, withExtract: true }));
+		log("\n适配流程完成（已建立同步基线）。");
+		return;
 	}
 	log("\n== new-strings 差分 ==");
 	let queue = 0;
@@ -546,15 +583,7 @@ async function adapt(args: string[]): Promise<void> {
 		};
 		queue = artifact.pending.length;
 	}
-	await advanceBaseline(queue, head, () =>
-		pipelineTail(args, {
-			noBuild: args.includes("--no-build"),
-			strict: args.includes("--strict"),
-			desktop: args.includes("--desktop"),
-			install: !args.includes("--desktop") && !args.includes("--no-install"),
-			withExtract: false,
-		}),
-	);
+	await advanceBaseline(queue, head, () => pipelineTail(args, { ...tailOptions, withExtract: false }));
 	log("\n适配流程完成。");
 }
 
@@ -609,7 +638,7 @@ async function build(args: string[]): Promise<void> {
 	log("构建可执行文件（packages/coding-agent build）…");
 	const proc = Bun.spawn([BUN, "--cwd=packages/coding-agent", "run", "build"], {
 		cwd: TARGET,
-		env: { ...process.env },
+		env: childEnv(),
 		stdout: "inherit",
 		stderr: "inherit",
 	});
@@ -780,7 +809,7 @@ function usage(): void {
 用法：
   bun run.ts prepare [--repo owner/name] [--ref main] [--depth 1] [--force] [--proxy url]
                                                                            在 zh-cn/target 仅拉取 main 主分支（--single-branch --depth 1、代理 127.0.0.1:10808）；
-                                                                           已有源码则增量 fetch，自动加深历史并打印变更审查报告
+                                                                           已有源码则增量 fetch，自动加深历史并打印变更审查报告，不推进同步基线
   bun run.ts diff [--ref main]                                              按上次同步标记复查变更报告（提交清单 + 翻译面变更文件）
   bun run.ts extract [--scope a.ts,b.ts]                                   提取候选 → artifacts/candidates.json
   bun run.ts translate [--merge <file>] [--since <ref>]                     待翻队列 / 回填词典 / 提交区间新增文案差分队列
@@ -800,7 +829,8 @@ async function main(): Promise<void> {
 	const [cmd, ...rest] = process.argv.slice(2);
 	switch (cmd) {
 		case "prepare":
-			writeMarker(await prepare(rest));
+			await prepare(rest);
+			log("\n单独 prepare 不推进同步基线（artifacts/last-sync.txt）：要差分新文案并继续适配，请运行 bun run.ts adapt");
 			return;
 		case "diff":
 			await diffReport(rest);

@@ -21,7 +21,7 @@ bun run.ts adapt     # 推荐主流程：同步上游 → 审查 → 合并词�
 
 ```mermaid
 flowchart TD
-    P["prepare：同步上游到 target/ + 显示层补丁"] -->|"写 artifacts/last-sync.txt"| E["extract：扫 scope 提取候选"]
+    P["prepare：同步上游到 target/ + 显示层补丁"] -->|"不写 artifacts/last-sync.txt（基线在流程跑完后才推进）"| E["extract：扫 scope 提取候选"]
     E -->|"artifacts/candidates.json"| T["translate --since：差分新文案"]
     T -->|"artifacts/new-strings.json"| Q{"队列归零？"}
     Q -->|"否"| W["停下等会话内翻译，写 dict/translations.json"]
@@ -61,7 +61,7 @@ sequenceDiagram
     end
 ```
 
-首次同步没有基线：本轮只落标建立基线、不做差分，下次 `adapt` 起才有差分队列。
+首次同步没有基线（或基线指向的提交已被 `--force` 重新克隆冲掉）：本轮不做差分，后续流程跑完才建立基线，下次 `adapt` 起才有差分队列。
 
 ## 词典与配置
 
@@ -119,7 +119,7 @@ flowchart LR
     RUN --> PATHS
 ```
 
-各模块的职责与存在理由：`paths` 统一资产根/源码根（`OMP_ASSET_ROOT`、`OMP_SOURCE_ROOT` 可覆盖）；`ast` 收口三个热点——解析结果有界 LRU 缓存（同文本只解析一次）、行号二分索引、显式栈遍历不爆栈；`fsx` 的 `walkFiles` 保 Node 递归 readdir 枚举序——**不能排序也不能换 withFileTypes**，候选顺序是行为契约，`lib.test.ts` 逐位对抛老实现钉住；原子写用临时文件 + rename 且文件名含 pid + 进程序号，同进程并发写同一路径互不踩踏；`git` 用单进程 `cat-file --batch` 按 size 精确切字节，替代逐文件 spawn；`cli` 统一 `--flag value` 与 `--flag=value` 口径；`patch` 锚点唯一命中校验 + 函数式替换（译文里的 `$&` 等不被当替换模式展开），失配立即抛错——补丁静默丢失比失败更糟。
+各模块的职责与存在理由：`paths` 统一资产根/源码根（`OMP_ASSET_ROOT`、`OMP_SOURCE_ROOT` 可覆盖）；`ast` 收口三个热点——解析结果有界 LRU 缓存（同文本只解析一次）、行号二分索引、显式栈遍历不爆栈；`fsx` 的 `walkFiles` 保 Node 递归 readdir 枚举序——**不能排序也不能换 withFileTypes**，候选顺序是行为契约，`lib.test.ts` 逐位对抛老实现钉住；原子写用临时文件 + rename 且文件名含 pid + 进程序号，同进程并发写同一路径互不踩踏，目标文件被外部进程占用导致 rename 报 EPERM/EBUSY 时退避重试后回退直接拷贝；`git` 用单进程 `cat-file --batch` 按 size 精确切字节，替代逐文件 spawn；`cli` 统一 `--flag value` 与 `--flag=value` 口径；`patch` 锚点唯一命中校验 + 函数式替换（译文里的 `$&` 等不被当替换模式展开），失配立即抛错——补丁静默丢失比失败更糟。
 
 ## 测试断言同步（testSync）
 
@@ -173,9 +173,9 @@ sequenceDiagram
 | `scripts/patch-target.ts` | 显示层补丁：设置分组中文映射 + verbatim 规则（prepare 后自动幂等应用） |
 | `scripts/lib/` | 共享层八模块：`paths` `fsx` `ast` `dict` `lexicon` `git` `cli` `patch` |
 | `config/` | `pipeline.json`（scope/testSync/exempt）、`lexicon.json`、`settings-groups.json`、`dynamic-patches.json` |
-| `dict/dict.json` | 主词典：entries 11669 / overrides 352 / glossary 20 |
-| `dict/translations.json` | 会话内翻译回填文件（现 1369 条），由 `--merge` 并入词典 |
-| `test/` | 九个测试文件 52 条用例（见下表） |
+| `dict/dict.json` | 主词典：entries 11699 / overrides 342 / glossary 20 |
+| `dict/translations.json` | 会话内翻译回填文件（现 1399 条），由 `--merge` 并入词典 |
+| `test/` | 十二个测试文件 74 条用例（见下表） |
 | `plugin-patches/` | devflow 插件持久补丁：`devflow.json`、`replay.py`、`harness.py`、`README.md` |
 | `.omp/extensions/plugin-patch-selfcheck.ts` | 会话启动补丁自检扩展 |
 | `docs/PLAN.md` | 汉化方案、翻译边界与批次记录 |
@@ -185,7 +185,7 @@ sequenceDiagram
 
 | 命令 | 作用 |
 |---|---|
-| `bun run.ts prepare [--repo owner/name] [--ref main] [--depth 1] [--force] [--proxy url]` | 同步上游到 `target/`，打补丁并写基线 |
+| `bun run.ts prepare [--repo owner/name] [--ref main] [--depth 1] [--force] [--proxy url]` | 同步上游到 `target/`，打补丁（不推进同步基线；基线只由 `adapt` 在新文案全部入典且流程跑完后推进） |
 | `bun run.ts diff [--ref main]` | 按上次同步标记复查变更报告 |
 | `bun run.ts patch` | 单独打显示层补丁（幂等） |
 | `bun run.ts extract [--scope a.ts,b.ts]` | 提取候选 → `artifacts/candidates.json` |
@@ -221,18 +221,21 @@ sequenceDiagram
 
 ## 测试
 
-入口 `bun run.ts test`（`runTests` 从 package.json 的 `scripts.test` 解析文件清单，单一来源不漂移）；定向跑单文件用 `bun test test/<file>`。九个文件共 52 条：
+入口 `bun run.ts test`（`runTests` 从 package.json 的 `scripts.test` 解析文件清单，单一来源不漂移）；定向跑单文件用 `bun test test/<file>`。十二个文件共 74 条：
 
 | 文件 | 条数 | 锁住什么 |
 |---|---|---|
 | `test/pipeline.test.ts` | 15 | 纯函数四组（dictLookup / looksLikeProse / extractFromText / 占位符守恒，零 IO）+ CLI 黑盒（真实 spawn，断言退出码与输出契约） |
 | `test/config-backup.test.ts` | 7 | 配置备份/还原黑盒（键级保留模型配置、跨机元数据守卫） |
-| `test/lib.test.ts` | 12 | 共享库契约：SpanSet 重叠区间、LineIndex 全位置对抛、walkFiles 枚举序逐位一致、原子写并发、词法配置校验 |
+| `test/lib.test.ts` | 17 | 共享库契约：SpanSet 重叠区间、LineIndex 全位置对抛、walkFiles 枚举序逐位一致、原子写并发、原子写改名占用退避、词法配置校验 |
 | `test/git-batch.test.ts` | 3 | readGitTexts 协议：顺序对齐、按 size 切片、缺失 undefined；引用不存在与文件缺失同回 missing，调用方须先校验引用存在 |
 | `test/apply-perf.test.ts` | 1 | AppliedKeys.addKey 无条件并入 override-only 键、插入序不变 |
 | `test/config-fixture.test.ts` | 2 | isConfigFixtureText 双向：YAML 配置夹具跳过 / 单行文案模板仍替换 |
 | `test/each-fixture.test.ts` | 1 | it.each 末列判定：fixture 输入列禁同步 / toThrow 断言列随词典同步 |
 | `test/template-quasi.test.ts` | 8 | 多段模板：末段/中段整段命中替换、后续段子串不替换、配置夹具与转义段跳过、幂等 |
 | `test/oxfmt-stderr.test.ts` | 3 | oxfmt 整批被 ignore 时 stderr 显式解码与跳过分支 |
+| `test/thinking-filter.test.ts` | 5 | 思考套话过滤：「诉求」「掌握/厘清」变体漏判回归、套话后实质句保留、实质内容防误杀 |
+| `test/run-orchestration.test.ts` | 9 | run.ts 编排：childEnv 把 bun 所在目录放到子进程 PATH 最前（2 条）；advanceBaseline 基线推进门禁——队列非零、后续流程抛错都不写标记，归零成功才写（3 条）；depsOutOfDate 依赖重装判定——无记录、取不到差异清单、差异含锁文件才重装（4 条） |
+| `test/patch-target.test.ts` | 3 | patch-target 回归：目标文件缺失立即报错；settings.tsx 导入锚点在导入列表中间插入新导入名时仍命中且幂等；真实 target 幂等通过 |
 
-CLI 黑盒前提：`target/` 已 prepare（含 git HEAD）；夹具在隔离临时根创建、用后即删，不触碰真实源码与词典。`run.ts` 编排、`patch-target.ts` 与构建步骤目前无自动化测试覆盖，发布前手动跑 `verify --strict` + `test` + `build`。
+CLI 黑盒前提：`target/` 已 prepare（含 git HEAD）；夹具在隔离临时根创建、用后即删，不触碰真实源码与词典。`run.ts` 的 `childEnv`/`advanceBaseline` 与 `patch-target.ts` 的缺文件报错/幂等已由 `run-orchestration.test.ts`、`patch-target.test.ts` 覆盖（后者的幂等用例直接跑真实 `target/`；settings.tsx 导入锚点的夹具用例也在系统临时目录运行，不依赖真实 `target`），构建步骤目前无自动化测试覆盖，发布前手动跑 `verify --strict` + `test` + `build`。

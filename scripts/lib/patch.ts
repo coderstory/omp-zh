@@ -1,7 +1,7 @@
 /**
  * patch — 源码补丁的共享应用骨架：读文件 → 已应用判定 → 锚点替换 → 写回。
  * 全部替换用函数式回调（译文/生成代码里的 $& / $` / $' / $n 不被当替换模式展开）。
- * 锚点失配立即抛错（补丁静默丢失比失败更糟）；报错全文由调用方给定，保持既有文案。
+ * 锚点失配或目标文件缺失立即抛错（补丁静默丢失比失败更糟）；报错全文由调用方给定，保持既有文案。
  */
 import * as fs from "node:fs";
 import { writeAtomicSync } from "./fsx";
@@ -16,9 +16,8 @@ export interface TextPatch {
 export interface PatchFileOptions {
 	/** 整文件已应用判定符号；命中即整体跳过 */
 	readonly appliedMarker?: string;
-	/** 文件缺失时静默跳过（静态接线补丁）；否则抛 missingError */
-	readonly skipIfMissing?: boolean;
-	readonly missingError?: string;
+	/** 目标文件缺失时的报错全文 */
+	readonly missingError: string;
 	/** 有实际改动时的日志行（入参=生效条数） */
 	readonly log?: (changed: number) => string;
 }
@@ -26,8 +25,7 @@ export interface PatchFileOptions {
 /** 对一个文件按序应用锚点替换（幂等）；返回生效条数。全部替换成功后才写回。 */
 export function patchFile(file: string, edits: readonly TextPatch[], opts: PatchFileOptions): number {
 	if (!fs.existsSync(file)) {
-		if (opts.skipIfMissing) return 0;
-		throw new Error(opts.missingError!);
+		throw new Error(opts.missingError);
 	}
 	let text = fs.readFileSync(file, "utf8");
 	if (opts.appliedMarker && text.includes(opts.appliedMarker)) return 0;

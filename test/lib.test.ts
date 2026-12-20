@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } 
 import * as os from "node:os";
 import * as path from "node:path";
 import { LineIndex, SpanSet } from "../scripts/lib/ast";
-import { SCANNABLE, walkFiles, walkScopeFiles, writeAtomic } from "../scripts/lib/fsx";
+import { renameReplacing, type ReplaceOps, SCANNABLE, walkFiles, walkScopeFiles, writeAtomic } from "../scripts/lib/fsx";
 
 /** apply.ts:240 isGuarded 的线性包含判定。 */
 const linearContains = (spans: readonly [number, number][], start: number, end: number): boolean =>
@@ -197,6 +197,88 @@ describe("writeAtomic", () => {
 		await Promise.all(texts.map(t => writeAtomic(file, t)));
 		expect(texts).toContain(await Bun.file(file).text());
 		expect(readdirSync(dir)).toEqual(["same.json"]);
+	});
+});
+
+describe("renameReplacing", () => {
+	const errWithCode = (code: string): NodeJS.ErrnoException => Object.assign(new Error(code), { code });
+	const makeOps = (onRename: () => void) => {
+		const calls = { rename: 0, copy: 0, remove: 0 };
+		const sleeps: number[] = [];
+		const copyArgs: [string, string][] = [];
+		const removeArgs: string[] = [];
+		const ops: ReplaceOps = {
+			rename: () => {
+				calls.rename++;
+				onRename();
+			},
+			copy: (tmp, file) => {
+				calls.copy++;
+				copyArgs.push([tmp, file]);
+			},
+			remove: tmp => {
+				calls.remove++;
+				removeArgs.push(tmp);
+			},
+			sleep: ms => sleeps.push(ms),
+		};
+		return { ops, calls, sleeps, copyArgs, removeArgs };
+	};
+
+	test("rename 首次成功：不 sleep、不拷贝不删除", () => {
+		const h = makeOps(() => {});
+		renameReplacing("x.tmp", "x.txt", h.ops);
+		expect(h.calls).toEqual({ rename: 1, copy: 0, remove: 0 });
+		expect(h.sleeps).toEqual([]);
+	});
+
+	test("rename 首次 EPERM 后成功：只退避 50ms 一次，不拷贝不删除", () => {
+		let n = 0;
+		const h = makeOps(() => {
+			n++;
+			if (n === 1) throw errWithCode("EPERM");
+		});
+		renameReplacing("x.tmp", "x.txt", h.ops);
+		expect(h.calls).toEqual({ rename: 2, copy: 0, remove: 0 });
+		expect(h.sleeps).toEqual([50]);
+	});
+
+	test("rename 持续 EPERM：按 50/100/200/400 退避后拷贝并删除临时文件", () => {
+		const h = makeOps(() => {
+			throw errWithCode("EPERM");
+		});
+		expect(() => renameReplacing("x.tmp", "x.txt", h.ops)).not.toThrow();
+		expect(h.calls).toEqual({ rename: 5, copy: 1, remove: 1 });
+		expect(h.sleeps).toEqual([50, 100, 200, 400]);
+		expect(h.copyArgs).toEqual([["x.tmp", "x.txt"]]);
+		expect(h.removeArgs).toEqual(["x.tmp"]);
+	});
+
+	test("rename 持续 EBUSY：同样退避后拷贝并删除临时文件", () => {
+		const h = makeOps(() => {
+			throw errWithCode("EBUSY");
+		});
+		expect(() => renameReplacing("x.tmp", "x.txt", h.ops)).not.toThrow();
+		expect(h.calls).toEqual({ rename: 5, copy: 1, remove: 1 });
+		expect(h.sleeps).toEqual([50, 100, 200, 400]);
+		expect(h.copyArgs).toEqual([["x.tmp", "x.txt"]]);
+		expect(h.removeArgs).toEqual(["x.tmp"]);
+	});
+
+	test("rename 抛其他错误码：原样抛出，不退避不拷贝", () => {
+		const err = errWithCode("ENOENT");
+		const h = makeOps(() => {
+			throw err;
+		});
+		let caught: unknown;
+		try {
+			renameReplacing("x.tmp", "x.txt", h.ops);
+		} catch (e) {
+			caught = e;
+		}
+		expect(caught).toBe(err);
+		expect(h.calls).toEqual({ rename: 1, copy: 0, remove: 0 });
+		expect(h.sleeps).toEqual([]);
 	});
 });
 

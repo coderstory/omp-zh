@@ -54,7 +54,7 @@ function setupIsolated() {
 }
 
 function runApply(): { exitCode: number; stdout: string } {
-	const result = Bun.spawnSync(["bun", path.join(ASSET_ROOT, "scripts/apply.ts"), "--no-fmt"], {
+	const result = Bun.spawnSync([process.execPath, path.join(ASSET_ROOT, "scripts/apply.ts"), "--no-fmt"], {
 		env: { ...process.env, OMP_ASSET_ROOT: tmpAsset, OMP_SOURCE_ROOT: tmpSource },
 		stdout: "pipe",
 		stderr: "pipe",

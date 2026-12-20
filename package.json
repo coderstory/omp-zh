@@ -11,7 +11,7 @@
 		"verify": "bun run.ts verify",
 		"all": "bun run.ts all",
 		"auto": "bun run.ts auto",
-		"test": "bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts test/config-fixture.test.ts test/each-fixture.test.ts test/oxfmt-stderr.test.ts test/template-quasi.test.ts test/thinking-filter.test.ts",
+		"test": "bun test test/pipeline.test.ts test/config-backup.test.ts test/lib.test.ts test/git-batch.test.ts test/apply-perf.test.ts test/config-fixture.test.ts test/each-fixture.test.ts test/oxfmt-stderr.test.ts test/template-quasi.test.ts test/thinking-filter.test.ts test/run-orchestration.test.ts test/patch-target.test.ts",
 		"status": "bun run.ts status"
 	},
 	"devDependencies": {

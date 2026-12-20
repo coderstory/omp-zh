@@ -101,7 +101,7 @@ describe("restore 默认保留模型/供应商", () => {
 	test("跳过模型/供应商文件，config.yml 键级保留，其余取备份", async () => {
 		const { root, home, backup } = makeFixture();
 		try {
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			const text = await new Response(p.stdout).text();
 			expect(text).toContain("保留模型/供应商配置");
@@ -140,7 +140,7 @@ describe("restore 默认保留模型/供应商", () => {
 			writeFileSync(cfgPath, stripped);
 			expect(stripped).not.toContain("cycleOrder");
 
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			const text = await new Response(p.stdout).text();
 			expect(text).toContain("cycleOrder"); // kept 列表须含追加键
@@ -158,7 +158,7 @@ describe("restore 默认保留模型/供应商", () => {
 		const { root, home, backup } = makeFixture();
 		try {
 			const before = readFileSync(path.join(home, "agent/config.yml"), "utf8");
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--dry-run", "--home", home], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--dry-run", "--home", home], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			const text = await new Response(p.stdout).text();
 			expect(text).toContain("[dry-run] 保留模型/供应商，跳过");
@@ -173,7 +173,7 @@ describe("restore 默认保留模型/供应商", () => {
 	test("--include-models 时整覆盖模型/供应商（回归对照）", async () => {
 		const { root, home, backup } = makeFixture();
 		try {
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--include-models", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--include-models", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			expect(readFileSync(path.join(home, "agent/models.db"), "utf8")).toBe("OLDDB");
 			const cfg = Bun.YAML.parse(readFileSync(path.join(home, "agent/config.yml"), "utf8")) as Record<string, any>;
@@ -188,14 +188,14 @@ describe("restore 跨机元数据守卫", () => {
 	test("跨机默认跳过 marketplaces，--force-meta 才覆盖；plugins 永不还原", async () => {
 		const { root, home, backup } = makeFixture({ crossMachine: true });
 		try {
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			expect(await new Response(p.stdout).text()).toContain("跨机元数据跳过");
 			expect(readFileSync(path.join(home, "marketplaces.json"), "utf8")).toContain("CURRENT");
 			// plugins 属安装资产，无论是否跨机都不还原
 			expect(readFileSync(path.join(home, "plugins/omp-plugins.lock.json"), "utf8")).toContain("0.49.20");
 
-			const f = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--force-meta", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const f = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--force-meta", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await f.exited).toBe(0);
 			expect(readFileSync(path.join(home, "marketplaces.json"), "utf8")).toContain("Administrator");
 			expect(readFileSync(path.join(home, "plugins/omp-plugins.lock.json"), "utf8")).toContain("0.49.20");
@@ -207,7 +207,7 @@ describe("restore 跨机元数据守卫", () => {
 	test("同机不触发守卫，marketplaces 正常还原；plugins 仍不还原", async () => {
 		const { root, home, backup } = makeFixture({ crossMachine: false });
 		try {
-			const p = Bun.spawn(["bun", SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
+			const p = Bun.spawn([process.execPath, SCRIPT, "restore", backup, "--yes", "--home", home, "--no-download"], { stdout: "pipe", stderr: "pipe" });
 			expect(await p.exited).toBe(0);
 			expect(await new Response(p.stdout).text()).not.toContain("跨机元数据跳过");
 			expect(readFileSync(path.join(home, "marketplaces.json"), "utf8")).toContain("Administrator");
@@ -225,7 +225,7 @@ describe("backup 默认排除模型/供应商", () => {
 		mkdirSync(backupRoot, { recursive: true });
 		try {
 			const env = { ...process.env, OMP_BACKUP_ROOT: backupRoot };
-			const def = Bun.spawn(["bun", SCRIPT, "backup", "--name", "def", "--home", home], { env, stdout: "pipe", stderr: "pipe" });
+			const def = Bun.spawn([process.execPath, SCRIPT, "backup", "--name", "def", "--home", home], { env, stdout: "pipe", stderr: "pipe" });
 			expect(await def.exited).toBe(0);
 			const defDir = path.join(backupRoot, readdirSync(backupRoot).find(n => n.endsWith("-def"))!);
 			expect(existsSync(path.join(defDir, "files/agent/config.yml"))).toBe(true);
@@ -240,7 +240,7 @@ describe("backup 默认排除模型/供应商", () => {
 			expect(defCfg).not.toContain("spelling:");
 			expect(defCfg).toContain("theme:");
 
-			const inc = Bun.spawn(["bun", SCRIPT, "backup", "--name", "inc", "--home", home, "--include-models"], { env, stdout: "pipe", stderr: "pipe" });
+			const inc = Bun.spawn([process.execPath, SCRIPT, "backup", "--name", "inc", "--home", home, "--include-models"], { env, stdout: "pipe", stderr: "pipe" });
 			expect(await inc.exited).toBe(0);
 			const incDir = path.join(backupRoot, readdirSync(backupRoot).find(n => n.endsWith("-inc"))!);
 			expect(existsSync(path.join(incDir, "files/agent/models.yml"))).toBe(true);

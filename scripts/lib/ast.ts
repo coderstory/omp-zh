@@ -54,11 +54,6 @@ export function parseSource(rel: string, text: string): Ast {
 	return ast;
 }
 
-/** 清空解析缓存（长跑编排里避免堆积整仓 AST）。 */
-export function clearParseCache(): void {
-	parseCache.clear();
-}
-
 /** 行号索引：一次扫全文记换行位置，之后 O(log n) 定位。 */
 export class LineIndex {
 	private readonly breaks: number[] = [];

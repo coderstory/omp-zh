@@ -122,7 +122,7 @@ describe("CLI 黑盒", () => {
 		try {
 			const file = path.join(tmp, "fixture.ts");
 			await Bun.write(file, 'export const label = "Appearance";\n');
-			const run = (args: string[]) => Bun.spawn(["bun", ...args], { cwd: ASSET_ROOT, stdout: "pipe", stderr: "pipe" });
+			const run = (args: string[]) => Bun.spawn([process.execPath, ...args], { cwd: ASSET_ROOT, stdout: "pipe", stderr: "pipe" });
 
 			const a1 = run(["scripts/apply.ts", "--scope", rel, "--no-fmt"]);
 			expect(await a1.exited).toBe(0);
@@ -227,7 +227,7 @@ describe("CLI 黑盒", () => {
 			const headCommit = await git("commit-tree", headTree, "-p", baseline, "-m", "diff head");
 			// 差分显式指定新版本提交与夹具 scope，不动真实 target 的 HEAD 与产物语义
 			const proc = Bun.spawn(
-				["bun", "scripts/translate.ts", "--since", baseline, "--head-ref", headCommit, "--scope", rel],
+				[process.execPath, "scripts/translate.ts", "--since", baseline, "--head-ref", headCommit, "--scope", rel],
 				{
 					cwd: ASSET_ROOT,
 					env: { ...process.env, OMP_SOURCE_ROOT: SOURCE_ROOT },
@@ -254,7 +254,7 @@ describe("CLI 黑盒", () => {
 	}, 30_000);
 
 	test("verify --base 传不存在的引用：退 2 且报中文原因，不静默跳过守恒", async () => {
-		const proc = Bun.spawn(["bun", "scripts/verify.ts", "--base", "nosuchref123"], {
+		const proc = Bun.spawn([process.execPath, "scripts/verify.ts", "--base", "nosuchref123"], {
 			cwd: ASSET_ROOT,
 			stdout: "pipe",
 			stderr: "pipe",

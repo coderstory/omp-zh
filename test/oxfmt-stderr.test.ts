@@ -1,7 +1,7 @@
 /**
  * oxfmt 错误分支 stderr 解码回归（bug#50 / debt#49⑦）。
  * 隔离 asset+source 夹具落 SOURCE_ROOT 下 mkdtemp（同 pipeline.test.ts 前提：需已 prepare 的 target），
- * 使 apply 的 bunx oxfmt 向上解析到 target 自己的 node_modules——本仓 tmp/ 落在 /sdcard 这类
+ * 使 apply 用当前 bun 的 x 子命令调用的 oxfmt 向上解析到 target 自己的 node_modules——本仓 tmp/ 落在 /sdcard 这类
  * noexec/禁 symlink 挂载上时，本仓 node_modules 的 oxfmt 无法运行；用后即删，不触碰真实
  * target/.oxfmtrc.json 与真实词典（夹具 source 自带 .oxfmtrc.json，最近者优先）。
  * 造「scope 内唯一 ts 文件被 .oxfmtrc.json ignorePatterns 整批排除」场景：oxfmt 退 2 且 stderr 是
@@ -43,7 +43,7 @@ interface ApplyRun {
 }
 
 function runApply(): ApplyRun {
-	const r = Bun.spawnSync(["bun", path.join(REPO, "scripts/apply.ts")], {
+	const r = Bun.spawnSync([process.execPath, path.join(REPO, "scripts/apply.ts")], {
 		env: { ...process.env, OMP_ASSET_ROOT: asset, OMP_SOURCE_ROOT: source },
 		stdout: "pipe",
 		stderr: "pipe",
@@ -54,7 +54,7 @@ function runApply(): ApplyRun {
 let first: ApplyRun;
 let second: ApplyRun;
 
-// beforeAll 里跑两次 apply（含 bunx oxfmt 子进程），并发负载下远超默认 5 秒 hook 超时，显式放宽到 60 秒。
+// beforeAll 里跑两次 apply（含用当前 bun 的 x 子命令调用 oxfmt 的子进程），并发负载下远超默认 5 秒 hook 超时，显式放宽到 60 秒。
 beforeAll(() => {
 	setup();
 	first = runApply();

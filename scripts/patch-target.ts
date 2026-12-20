@@ -31,15 +31,17 @@ export function settingGroupLabel(group: string): string {
 		],
 		{
 			appliedMarker: "SETTING_GROUP_LABELS",
-			skipIfMissing: true,
+			missingError: "patch-target: settings-defs.ts 目标文件不存在（上游结构可能变化）",
 			log: () => "patch-target: settings-defs.ts 分组显示映射已写入",
 		},
 	);
 }
 
-function patchSettingsUi(): void {
-	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/ui/overlays/settings/settings.tsx");
-	const importAnchor = "\tgetSettingsForTab,\n\tSETTING_TABS,\n";
+/** root 可注入临时源码根做回归测试，默认用 SOURCE_ROOT。 */
+export function patchSettingsUi(root: string = SOURCE_ROOT): void {
+	const file = path.join(root, "packages/coding-agent/src/ui/overlays/settings/settings.tsx");
+	// 锚点取 import 语句收尾而非相邻导入名：上游在列表中间增删导入名（如 19.8.x 插入 offeredOptions）不会失配
+	const importAnchor = '} from "../../../config/settings-defs";';
 	const widthBefore = "if (def.group) widest = Math.max(widest, Bun.stringWidth(def.group));";
 	const labelBefore =
 		"items.push({ id: `__heading:${def.group}`, label: def.group, heading: true, shown: \"\" });";
@@ -49,7 +51,7 @@ function patchSettingsUi(): void {
 		[
 			{
 				from: importAnchor,
-				to: "\tgetSettingsForTab,\n\tSETTING_TABS,\n\tsettingGroupLabel,\n",
+				to: '\tsettingGroupLabel,\n} from "../../../config/settings-defs";',
 				error: "patch-target: settings.tsx import 锚点未找到（上游结构可能变化）",
 			},
 			{
@@ -70,7 +72,7 @@ function patchSettingsUi(): void {
 		],
 		{
 			appliedMarker: "settingGroupLabel",
-			skipIfMissing: true,
+			missingError: "patch-target: settings.tsx 目标文件不存在（上游结构可能变化）",
 			log: () => "patch-target: settings.tsx 分组显示已接入中文映射",
 		},
 	);
@@ -195,7 +197,7 @@ function patchThinkingBoilerplate(): void {
 		],
 		{
 			appliedMarker: "stripThinkingBoilerplate",
-			skipIfMissing: true,
+			missingError: "patch-target: thinking-display.ts 目标文件不存在（上游结构可能变化）",
 			log: () => "patch-target: thinking-display.ts 已接入思考套话过滤",
 		},
 	);

@@ -4,7 +4,7 @@
  * 重解析目标文件取新 span（禁信旧 candidates span），词典命中才替换；收集 span 一次性拼接；
  * 字符串按原引号转义、模板段转义 \\ ` ${；tips 整行替换保留占位符标记；幂等（重跑零变更）。
  * 测试同步：expect(...) matcher 的字符串实参 + ===/!==/includes/startsWith 两侧联动，词典命中才改。
- * 被改 ts 文件跑 bunx oxfmt 归一。
+ * 被改 ts 文件用当前 bun 的 oxfmt 归一。
  * 用法: bun zh-cn/scripts/apply.ts [--scope a.ts,b.ts] [--no-fmt]
  */
 import type * as t from "@babel/types";
@@ -721,7 +721,7 @@ export async function runApply(args: string[]): Promise<number> {
 		for (let i = 0; i < rels.length; i += 40) {
 			const batch = rels.slice(i, i + 40);
 			try {
-				await $`bunx oxfmt ${batch}`.cwd(SOURCE_ROOT).quiet();
+				await $`${process.execPath} x oxfmt ${batch}`.cwd(SOURCE_ROOT).quiet();
 			} catch (err) {
 				// 上游 .oxfmtrc.json ignorePatterns（如 browser-relay/extension）可能整批命中：
 				// oxfmt 对「全部被忽略」报 "Expected at least one target file" 退出 2，跳过该批即可。

@@ -32,7 +32,7 @@ describe("it.each 末列断言判定（bug#28）", () => {
 		try {
 			await Bun.write(file, FIXTURE);
 			const run = (args: string[]) =>
-				Bun.spawn(["bun", "scripts/apply.ts", ...args, "--no-fmt"], {
+				Bun.spawn([process.execPath, "scripts/apply.ts", ...args, "--no-fmt"], {
 					cwd: ASSET_ROOT,
 					env: { ...process.env, OMP_SOURCE_ROOT: root },
 					stdout: "pipe",
