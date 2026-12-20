@@ -78,7 +78,7 @@ flowchart LR
     PC["config/pipeline.json<br/>scope / testSync / exempt"] --> AP
     LX["config/lexicon.json<br/>10 个词法名单字段"] --> AP
     SG["config/settings-groups.json<br/>64 条设置分组映射"] --> PT["patch-target 显示层补丁"]
-    DP["config/dynamic-patches.json<br/>15 组 49 条 verbatim 规则"] --> PT
+    DP["config/dynamic-patches.json<br/>17 组 49 条 verbatim 规则"] --> PT
 ```
 
 `overrides` 按文件裁决同词多义与显示层保留（含英文→英文自映射，用于协议值比较串还原）；`pipeline.json` 的 `exempt` 只豁免 verify 的残留扫描，不影响替换；`dynamic-patches.json` 承担词典覆盖不了的整段源码补丁（含面向模型的 prompts 文案改写）。

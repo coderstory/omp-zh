@@ -31,6 +31,33 @@
 		]
 	},
 	{
+		"file": "packages/agent/src/agent-loop.ts",
+		"rules": [
+			{
+				"from": "const DEFAULT_INTENT_FIELD_DESCRIPTION = \"concise intent\";",
+				"to": "const DEFAULT_INTENT_FIELD_DESCRIPTION = \"简短动宾短语；用用户所用的语言（中文会话用中文），不沿用历史里的英文标签\";"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/prompts/spotlight/intent-guidance.md",
+		"rules": [
+			{
+				"from": "Use `Brief label: detail`. Start the 2–6-word label with a capitalized present participle. In the detail, name the functions, behavior, errors or values you need and any relevant known context. Example: \"Checking retry timing: Find where http.py computes the delay and whether it honors Retry-After.\"",
+				"to": "用「简短标签: 细节」的格式。标签 2–6 个词，用用户所用的语言写（中文会话用中文），以动宾短语开头。细节里写明你需要的函数、行为、错误或数值，以及相关的已知背景。示例：“检查重试时机: 找出 http.py 在哪里计算延迟，以及它是否遵循 Retry-After。”"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/prompts/spotlight/intent-field.md",
+		"rules": [
+			{
+				"from": "2–6-word action label: what you need from this output and what you already know",
+				"to": "2–6 个词的动宾短语标签：你需要从这个输出得到什么、已经知道什么"
+			}
+		]
+	},
+	{
 		"file": "packages/coding-agent/src/prompts/system/step-summary.md",
 		"rules": [
 			{
