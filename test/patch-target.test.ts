@@ -7,7 +7,8 @@ import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ASSET_ROOT } from "../scripts/lib/paths";
+import { ASSET_ROOT, SOURCE_ROOT } from "../scripts/lib/paths";
+import { patchFile } from "../scripts/lib/patch";
 import { patchSettingsUi } from "../scripts/patch-target";
 
 const SCRIPT = path.join(ASSET_ROOT, "scripts/patch-target.ts");
@@ -56,9 +57,21 @@ describe("patch-target（显示层补丁）", () => {
 		}
 	});
 
-	test("真实 target：补丁已应用时幂等通过", () => {
+	test("真实 target：补丁已应用时幂等通过，语言/思考指令为中文且无旧英文残留", () => {
 		const r = Bun.spawnSync([process.execPath, SCRIPT], { env: { ...process.env }, stdout: "pipe", stderr: "pipe" });
 		expect(r.exitCode).toBe(0);
+		for (const [rel, must] of [
+			["packages/coding-agent/src/prompts/system/system-prompt.md", "中文会话必须中文思考、中文回复"],
+			["packages/coding-agent/src/prompts/system/subagent-system-prompt.md", "中文会话必须中文思考、中文回复"],
+			["packages/coding-agent/src/prompts/system/task-label.md", "使用中文（用户使用中文时）：标签用中文动宾短语"],
+			["packages/coding-agent/src/prompts/system/title-system.md", "使用中文（用户使用中文时）：标题用 3–6 个中文词"],
+			["packages/coding-agent/src/prompts/system/title-fork.md", "使用中文（用户使用中文时）：标题用 3–6 个中文词"],
+		] as const) {
+			const text = fs.readFileSync(path.join(SOURCE_ROOT, rel), "utf8");
+			expect(text).toContain(must);
+			if (rel.endsWith("system-prompt.md")) expect(text).toContain("思考块第一句直接开始具体分析");
+			expect(text).not.toContain("Think and reply in the user's current language");
+		}
 	});
 
 	test("settings.tsx 导入锚点：导入列表中间插入新导入名仍能命中，重复调用不改文件", () => {
@@ -75,6 +88,76 @@ describe("patch-target（显示层补丁）", () => {
 			expect(count(patched, "settingGroupLabel(group)")).toBe(2);
 			patchSettingsUi(root);
 			expect(fs.readFileSync(file, "utf8")).toBe(patched);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("语言/思考指令：干净上游与旧英文残留两态收敛一致且幂等", () => {
+		const groups = JSON.parse(fs.readFileSync(path.join(ASSET_ROOT, "config/dynamic-patches.json"), "utf8")) as {
+			file: string;
+			rules: { from: string; to: string }[];
+		}[];
+		const rulesFor = (file: string) =>
+			groups.find(g => g.file === file)!.rules.map(r => ({ ...r, error: `锚点未找到: ${file}` }));
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-zh-lang-directive-"));
+		const apply = (file: string, text: string): string => {
+			const p = path.join(root, file.replaceAll("/", "_"));
+			fs.writeFileSync(p, text);
+			patchFile(p, rulesFor(file), { missingError: "目标文件不存在" });
+			return fs.readFileSync(p, "utf8");
+		};
+		try {
+			const sysFile = "packages/coding-agent/src/prompts/system/system-prompt.md";
+			const subFile = "packages/coding-agent/src/prompts/system/subagent-system-prompt.md";
+			const oldSysLang =
+				"# Language\n- Think and reply in the user's current language; a Chinese conversation means Chinese thinking and Chinese replies. Keep code, identifiers, paths, commands and protocol strings verbatim.\n\n";
+			const oldSubLang =
+				"⁂ Language\nThink and reply in the user's current language; a Chinese conversation means Chinese thinking and Chinese replies. Keep code, identifiers, paths, commands and protocol strings verbatim.\n\n";
+			const sysClean = [
+				"You are omp's trusted coding assistant.",
+				"",
+				"# Engineering",
+				"- Correctness, then maintainability.",
+				"",
+				'capitalized 2–6-word present-participle intent (e.g. "Reading model role settings").',
+				"",
+				"⁂ Critical",
+				"<critical>",
+				"- NEVER yield while actionable work remains.",
+				"{% slot critical %}",
+				"</critical>",
+			].join("\n");
+			const subClean = [
+				"{% if planReference %}",
+				"{{planReference}}",
+				"{% endif %}",
+				"",
+				"⁂ Coop",
+				"You are operating on a piece of work assigned to you by the main agent.",
+				"",
+				"⁂ Completion",
+				"No TODO tracking.",
+				"",
+				"You MUST keep going until this ticket is closed. This matters.",
+			].join("\n");
+			const sysOld = sysClean.replace("You are omp's trusted coding assistant.\n\n", `You are omp's trusted coding assistant.\n\n${oldSysLang}`);
+			const subOld = subClean.replace("⁂ Coop", `${oldSubLang}⁂ Coop`);
+
+			const sysFromClean = apply(sysFile, sysClean);
+			const sysFromOld = apply(sysFile, sysOld);
+			const subFromClean = apply(subFile, subClean);
+			const subFromOld = apply(subFile, subOld);
+
+			expect(sysFromOld).toBe(sysFromClean);
+			expect(subFromOld).toBe(subFromClean);
+			for (const text of [sysFromClean, subFromClean]) {
+				expect(text).toContain("中文会话必须中文思考、中文回复");
+				expect(text).toContain("思考块第一句直接开始具体分析");
+				expect(text).not.toContain("Think and reply in the user's current language");
+			}
+			expect(apply(sysFile, sysFromClean)).toBe(sysFromClean);
+			expect(apply(subFile, subFromClean)).toBe(subFromClean);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
