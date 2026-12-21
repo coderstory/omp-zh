@@ -11,6 +11,8 @@ export interface TextPatch {
 	readonly to: string;
 	/** 锚点失配时的报错全文 */
 	readonly error: string;
+	/** from 缺失时跳过而非报错（旧版文案升级规则：干净上游态没有旧行） */
+	readonly optional?: boolean;
 }
 
 export interface PatchFileOptions {
@@ -33,7 +35,10 @@ export function patchFile(file: string, edits: readonly TextPatch[], opts: Patch
 	for (const edit of edits) {
 		// 已应用态优先判定；to 被 oxfmt 重排过时下面按「from 也不在」给出可诊断的报错
 		if (text.includes(edit.to)) continue;
-		if (!text.includes(edit.from)) throw new Error(edit.error);
+		if (!text.includes(edit.from)) {
+			if (edit.optional) continue;
+			throw new Error(edit.error);
+		}
 		// 锚点须唯一命中（参照 replay.py 口径）：多处命中会静默改错位置，拒改并抛可诊断错误
 		const hits = text.split(edit.from).length - 1;
 		if (hits !== 1) throw new Error(`${edit.error}（from 命中 ${hits} 次，须唯一）`);

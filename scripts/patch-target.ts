@@ -206,6 +206,7 @@ function patchThinkingBoilerplate(): void {
 interface DynamicRule {
 	readonly from: string;
 	readonly to: string;
+	readonly optional?: boolean;
 }
 
 function patchDynamicDisplay(): void {
@@ -220,6 +221,7 @@ function patchDynamicDisplay(): void {
 			group.rules.map(rule => ({
 				from: rule.from,
 				to: rule.to,
+				optional: rule.optional,
 				error: `patch-target: 动态补丁锚点未找到（上游变更，或 to 已被 oxfmt 重排导致幂等判定失效）：${group.file} :: ${rule.from.slice(0, 80)}`,
 			})),
 			{
