@@ -3,7 +3,8 @@
  * verify — 汉化收口检查。
  * ① 重提取 scope，词典未命中的候选即残留（pipeline.json exempt 正则豁免），输出 file:line 清单。
  * ② 占位符守恒复查：scope 展开到文件（含目录条目），逐文件比对基线原文与当前文本的占位符多重集。
- *    基线默认取 git merge-base HEAD main（汉化前上游基线），可用 --base <ref> 覆盖；
+ *    基线默认取 git merge-base HEAD origin/main（汉化前上游基线），可用 --base <ref> 覆盖；
+ *    浅克隆下本地 main 停留在克隆点，与加深后的 HEAD 可能无公共祖先，故用远端跟踪引用。
  *    候选数量会随 CJK/功能 token 过滤变化，不再用候选数判结构变动。
  * --strict：残留 > 0 或守恒违例 → 退出码 1。
  * 用法: bun zh-cn/scripts/verify.ts [--strict] [--base <ref>] [--scope a.ts,b.ts]
@@ -59,9 +60,9 @@ export async function runVerify(args: string[]): Promise<number> {
 
 	const baseArg = argValue("--base");
 	if (badArg) return 2;
-	const base = baseArg ?? (await $`git merge-base HEAD main`.cwd(SOURCE_ROOT).quiet().nothrow().then(mb => {
+	const base = baseArg ?? (await $`git merge-base HEAD origin/main`.cwd(SOURCE_ROOT).quiet().nothrow().then(mb => {
 		if (mb.exitCode !== 0) {
-			console.error(`verify: 无法计算基线（git merge-base HEAD main 失败）：${mb.stderr.toString().trim()}`);
+			console.error(`verify: 无法计算基线（git merge-base HEAD origin/main 失败）：${mb.stderr.toString().trim()}`);
 			return null;
 		}
 		return mb.text().trim();
