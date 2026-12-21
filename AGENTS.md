@@ -50,7 +50,7 @@ prepare(同步 target/ + patch-target 补丁)
 | `.claude/skills/omp-config-backup/` | 全局 omp 配置备份/还原 skill（脚本 + 说明） |
 | `backups/` | 全局配置备份目录，每次备份独立子目录 `<时间戳>/`；文本配置脱敏后入库，`secrets.local.json` 为本地忽略项；下载模型目录 `agent/cache/tiny-models` 不备份，还原时由 `omp tiny-models download` 重新下载 |
 | `target/` | 上游浅克隆（gitignore，由 `prepare` 维护；`OMP_SOURCE_ROOT` 可覆盖） |
-| `artifacts/` | 流水线快照（gitignore：`last-sync.txt`、`candidates.json`、`pending.json`、`new-strings.json`） |
+| `artifacts/` | 流水线快照（gitignore：`last-sync.txt`、`candidates.json`、`pending.json`、`new-strings.json`；`adapt-history.jsonl` 豁免入库随适配 commit 提交，每次基线推进追加一行 `{at,from,to,translated}`，供复盘上轮基线→当前头的增量） |
 | `dist/` | 构建产物 `omp-zh.exe`（Windows）/ `omp-zh`（其余平台）（gitignore） |
 | `run.bat` | Windows 启动器（无参中文菜单；带参直通 `bun run.ts %*`） |
 

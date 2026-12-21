@@ -6,7 +6,8 @@ dist/
 node_modules/
 
 # 流水线生成快照
-artifacts/
+artifacts/*
+!artifacts/adapt-history.jsonl
 
 # devflow 运行时数据（池台账可由 pool.db 重建报告与授权投影；收据/门禁留痕为本机台账）
 docs/pool/

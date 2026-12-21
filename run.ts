@@ -395,16 +395,20 @@ function buildGitEnv(proxy: string): { gitProxy: string[]; env: Record<string, s
 	return { gitProxy, env };
 }
 
-function readMarker(): string | null {
+/** 词典 entries 条数（文件缺失/无 entries 记 0，供 adapt 计本轮入典增量）。 */
+function dictEntryCount(): number {
+	const p = path.join(ASSET_ROOT, "dict/dict.json");
+	if (!fs.existsSync(p)) return 0;
+	const dict = JSON.parse(fs.readFileSync(p, "utf8")) as { entries?: Record<string, string> };
+	return Object.keys(dict.entries ?? {}).length;
+}
+
+function readMarker(markerFile: string = MARKER_FILE): string | null {
 	try {
-		return fs.readFileSync(MARKER_FILE, "utf8").trim() || null;
+		return fs.readFileSync(markerFile, "utf8").trim() || null;
 	} catch {
 		return null;
 	}
-}
-
-function writeMarker(rev: string): void {
-	writeAtomicSync(MARKER_FILE, `${rev}\n`);
 }
 
 async function gitText(args: string[], env: Record<string, string>): Promise<string> {
@@ -531,8 +535,7 @@ async function auto(args: string[]): Promise<void> {
 	const strict = args.includes("--strict");
 	const desktop = args.includes("--desktop");
 	const head = await prepare(args);
-	await pipelineTail(args, { noBuild, strict, desktop, withExtract: true });
-	writeMarker(head);
+	await advanceBaseline(0, head, () => pipelineTail(args, { noBuild, strict, desktop, withExtract: true }));
 	log("\n全自动流程完成。");
 }
 
@@ -556,11 +559,14 @@ async function adapt(args: string[]): Promise<void> {
 		log(`同步基线 ${prev.slice(0, 9)} 在当前源码中不存在（可能被 --force 重新克隆），本轮按无基线处理`);
 		prev = null;
 	}
+	const entriesBefore = dictEntryCount();
 	const mergeFile = path.join(ASSET_ROOT, "dict/translations.json");
 	if (fs.existsSync(mergeFile)) {
 		const code = await runScript("translate.ts", ["--merge", mergeFile]);
 		if (code !== 0) fail("词典合并失败（占位符守恒违例，见上方明细）", code);
 	}
+	// translated 只计本轮 --merge 的 entries 增量；无基线首轮不做差分，同样记实际合并数（可能为 0）
+	const translated = dictEntryCount() - entriesBefore;
 	const tailOptions = {
 		noBuild: args.includes("--no-build"),
 		strict: args.includes("--strict"),
@@ -569,7 +575,7 @@ async function adapt(args: string[]): Promise<void> {
 	};
 	if (!prev) {
 		log("\n无同步基线：本轮不做差分，流程跑完后建立基线");
-		await advanceBaseline(0, head, () => pipelineTail(args, { ...tailOptions, withExtract: true }));
+		await advanceBaseline(0, head, () => pipelineTail(args, { ...tailOptions, withExtract: true }), MARKER_FILE, translated);
 		log("\n适配流程完成（已建立同步基线）。");
 		return;
 	}
@@ -583,7 +589,7 @@ async function adapt(args: string[]): Promise<void> {
 		};
 		queue = artifact.pending.length;
 	}
-	await advanceBaseline(queue, head, () => pipelineTail(args, { ...tailOptions, withExtract: false }));
+	await advanceBaseline(queue, head, () => pipelineTail(args, { ...tailOptions, withExtract: false }), MARKER_FILE, translated);
 	log("\n适配流程完成。");
 }
 
@@ -783,13 +789,15 @@ export function swapClonedTarget(staging: string, target: string): void {
 
 /**
  * 基线推进：队列未归零不推进（下轮重跑仍覆盖整段翻译面，不会静默漏译）；
- * 归零且后续流程成功才写标记。markerFile 可注入 tmp 模拟。
+ * 归零且后续流程成功才写标记，随后向同目录 adapt-history.jsonl 追加一行 {at,from,to,translated}
+ * （追加失败原样抛出，静默丢历史违背落盘目的）。markerFile 可注入 tmp 模拟，历史文件跟随其目录。
  */
 export async function advanceBaseline(
 	queue: number,
 	head: string,
 	tail: () => Promise<void>,
 	markerFile: string = MARKER_FILE,
+	translated = 0,
 ): Promise<void> {
 	if (queue > 0) {
 		log(`\n还有 ${queue} 条新文案未翻译，已停下等待翻译：`);
@@ -800,7 +808,12 @@ export async function advanceBaseline(
 	}
 	log("新文案已全部入典，继续适配。");
 	await tail();
+	const from = readMarker(markerFile);
 	writeAtomicSync(markerFile, `${head}\n`);
+	fs.appendFileSync(
+		path.join(path.dirname(markerFile), "adapt-history.jsonl"),
+		`${JSON.stringify({ at: new Date().toISOString(), from, to: head, translated })}\n`,
+	);
 }
 
 function usage(): void {
