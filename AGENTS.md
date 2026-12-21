@@ -19,7 +19,7 @@ prepare(同步 target/ + patch-target 补丁)
 
 - **推荐主流程 `adapt`**：同步源码并打印变更审查报告 → 合并 `dict/translations.json` → 生成差分新文案队列 `artifacts/new-strings.json`；队列非零即停下等会话内翻译，归零后自动 apply → verify → test → build → install。
 - 子脚本通过环境变量 `OMP_SOURCE_ROOT` 指向 `target/`；所有 git 操作用 `git -C target` + 代理（`--proxy` > `OMP_PROXY` > `HTTPS_PROXY` > 默认 `http://127.0.0.1:10808`，`none` 表示直连）。
-- 上游基线记录在 `artifacts/last-sync.txt`：只由 `adapt` 在新文案全部入典且后续流程（apply → verify → test → build）跑完后推进，单独 `prepare` 不写（`auto` 是免审直通跑法，跑完即写）；`verify` 默认以 `git merge-base HEAD main` 为占位符守恒基线（可用 `--base` 覆盖），`adapt` 以该标记做差分队列，基线指向的提交在当前 target 里不存在时（如 `--force` 重新克隆）按无基线处理（本轮不差分，流程跑完才建立基线）。`prepare` 是否重装依赖看 `target/node_modules/.omp-zh-deps-head` 这条依赖同步记录（上次按锁文件装好依赖时的 target 头），与翻译基线无关。
+- 上游基线记录在 `artifacts/last-sync.txt`：只由 `adapt` 在新文案全部入典且后续流程（apply → verify → test → build）跑完后推进，单独 `prepare` 不写（`auto` 是免审直通跑法，跑完即写）；`verify` 默认以 `git merge-base HEAD origin/main` 为占位符守恒基线（浅克隆本地 main 停在克隆点可能与加深后的 HEAD 无公共祖先，故用远端跟踪引用；可用 `--base` 覆盖），`adapt` 以该标记做差分队列，基线指向的提交在当前 target 里不存在时（如 `--force` 重新克隆）按无基线处理（本轮不差分，流程跑完才建立基线）。`prepare` 是否重装依赖看 `target/node_modules/.omp-zh-deps-head` 这条依赖同步记录（上次按锁文件装好依赖时的 target 头），与翻译基线无关。
 - 词典之外的显示层补丁由 `scripts/patch-target.ts` 与 `config/dynamic-patches.json`、`config/settings-groups.json` 承担（设置分组中文映射、verbatim 模板替换），均在 `prepare` 后自动/幂等应用。
 
 ## Key Directories
