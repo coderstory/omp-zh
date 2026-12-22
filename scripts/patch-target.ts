@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ASSET_ROOT, SOURCE_ROOT } from "./extract";
+import { writeAtomicSync } from "./lib/fsx";
 import { patchFile } from "./lib/patch";
 import { loadSettingsGroups } from "./lib/lexicon";
 
@@ -232,6 +233,55 @@ function patchDynamicDisplay(): void {
 	}
 }
 
+/**
+ * 禁用自动更新：清空三个入口函数体（启动侧 runAutoUpdate、后台 worker runAutoUpdateWorker、
+ * 插件市场 scheduleMarketplaceAutoUpdate），设置项与手动 `omp update` 不受影响。
+ * 锚点=函数签名行（须唯一）；旧函数体替换到函数自己的收尾行，其后 JSDoc/声明原样保留。
+ * 幂等按「签名+标记」逐函数判定（同文件两个函数不能共用整文件标记）。
+ * root 可注入临时源码根做回归测试，默认用 SOURCE_ROOT。
+ */
+export function patchAutoUpdateDisabled(root: string = SOURCE_ROOT): void {
+	const marker = "// omp-zh：自动更新已在补丁层禁用";
+	const disableBody = (rel: string, signature: string, body: string): void => {
+		const file = path.join(root, rel);
+		if (!fs.existsSync(file)) {
+			throw new Error(`patch-target: 自动更新禁用目标文件不存在: ${rel}`);
+		}
+		const text = fs.readFileSync(file, "utf8");
+		if (text.includes(`${signature}\n\t${marker}`)) return;
+		const start = text.indexOf(signature);
+		if (start < 0 || text.split(signature).length - 1 !== 1) {
+			throw new Error(`patch-target: 自动更新禁用锚点未找到或不唯一（上游结构可能变化）: ${rel} :: ${signature}`);
+		}
+		const bodyStart = start + signature.length;
+		// 旧函数体结束于函数自己的收尾行（行首 `}`）；其后的 JSDoc/下一声明原样保留
+		const rest = text.slice(bodyStart);
+		const close = rest.search(/\n\}/);
+		if (close < 0) {
+			throw new Error(`patch-target: 自动更新禁用函数收尾未找到（上游结构可能变化）: ${rel} :: ${signature}`);
+		}
+		const bodyEnd = bodyStart + close;
+		const out = `${text.slice(0, bodyStart)}\n\t${marker}\n${body}\n}${text.slice(bodyEnd + 2)}`;
+		writeAtomicSync(file, out);
+		console.log(`patch-target: ${rel} 自动更新入口已禁用（${signature.match(/function (\w+)/)?.[1]}）`);
+	};
+	disableBody(
+		"packages/coding-agent/src/cli/auto-update.ts",
+		"export async function runAutoUpdate(check: Promise<string | undefined>, sinks: AutoUpdateSinks): Promise<void> {",
+		"\tvoid check;\n\tvoid sinks;",
+	);
+	disableBody(
+		"packages/coding-agent/src/cli/auto-update.ts",
+		"export async function runAutoUpdateWorker(): Promise<never> {",
+		"\tprocess.exit(0);",
+	);
+	disableBody(
+		"packages/coding-agent/src/extensibility/plugins/marketplace-auto-update.ts",
+		"export function scheduleMarketplaceAutoUpdate(options: MarketplaceAutoUpdateOptions): void {",
+		"\tvoid options;",
+	);
+}
+
 /** 对 target 源码打补丁（幂等）。 */
 export function applyTargetPatches(): void {
 	if (!fs.existsSync(SOURCE_ROOT)) {
@@ -241,6 +291,7 @@ export function applyTargetPatches(): void {
 	patchSettingsUi();
 	patchThinkingBoilerplate();
 	patchDynamicDisplay();
+	patchAutoUpdateDisabled();
 }
 
 if (import.meta.main) applyTargetPatches();
