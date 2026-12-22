@@ -1,0 +1,165 @@
+# 模型角色路由（对应 Claude Code 的模型配置迁移）
+symbolPreset: unicode
+composer:
+  shape: rule
+  tokenRate: true
+  providerIcon: true
+  bar:
+    - path
+    - git
+    - mode
+theme:
+  dark: dark-twilight
+  light: light-lagoon
+update:
+  auto: true
+  channel: canary
+setupVersion: 3
+autolearn:
+  enabled: true
+  autoContinue: true
+memory:
+  backend: mnemopi
+display:
+  stepSummaries: true
+  subagentLivePreview: true
+  toolActivity: concise
+  advisorCollapsedLines: 5
+  cacheMissMarker: true
+  shimmer: classic
+compaction:
+  idleTimeoutSeconds: 120
+  idleThresholdTokens: 300000
+  handoffSaveToDisk: true
+  thresholdPercent: 80
+  handoffTimeoutSeconds: 300
+  idleMethodOrder:
+    - spotlight
+    - shake
+hideThinkingBlock: false
+colorBlindMode: false
+statusLine:
+  preset: minimal
+  separator: block
+  contextLine: annotated
+  transparent: true
+  showHookStatus: false
+tui:
+  imeSafeCursor: true
+  tight: true
+  mouse: false
+  textSizing: true
+  codeFrame: true
+  resizeScrollback: append
+  screen: inline
+  motion: full
+terminal:
+  programStatus: true
+showHardwareCursor: false
+advisor:
+  enabled: true
+  syncBacklog: "3"
+  continueSeverity: concern
+  reviewMode: turn
+  reviewInterval: 1
+title:
+  icons: nf+emoji
+proseOnlyThinking: true
+steeringMode: one-at-a-time
+interruptMode: immediate
+loop:
+  mode: prompt
+doubleEscapeAction: rewind
+input:
+  confirmExit: confirm
+  confirmClear: confirm
+treeFilterMode: branches
+tools:
+  approval: {}
+  artifactSpillThreshold: 8
+  artifactHeadBytes: 4
+  artifactTailBytes: 4
+  artifactTailLines: 40
+  outputMaxColumns: 200
+  textToolCalls: true
+error:
+  notify: on
+autoResume: false
+startup:
+  showSplash: false
+  setupWizard: false
+  checkUpdate: true
+  quiet: true
+marketplace:
+  autoUpdate: auto
+power:
+  sleepPrevention: system
+features:
+  unexpectedStopDetection: smart
+mnemopi:
+  embeddingVariant: multilingual
+  proactiveLinking: true
+  noEmbeddings: true
+  llmMode: smol
+  scoping: per-project
+  recallRelevance: on
+edit:
+  mode: hashline
+  blackbox:
+    enabled: true
+  autoRepair:
+    enabled: true
+read:
+  renderMarkdown: true
+  toolResultPreview: false
+bash:
+  allowCompoundCommands: true
+shellMinimizer:
+  sourceOutlineLevel: aggressive
+python:
+  kernelMode: session
+astGrep:
+  enabled: true
+github:
+  enabled: true
+gitlab:
+  enabled: true
+disassembler:
+  backend: none
+checkpoint:
+  enabled: true
+task:
+  eager: always
+  autoParallel: on
+  structured: true
+  maxConcurrency: 8
+  maxEffort: high
+  isolation:
+    enabled: true
+    commits: ai
+  agentModelOverrides:
+    developer: "@task"
+    researcher: "@task"
+    qa-tester: "@task"
+    bug-fixer: "@task"
+    code-reviewer: "@task"
+    product-manager: "@task"
+    ui-ux-designer: "@task"
+    discipline-guard: "@task"
+  maxRuntimeMs: 3600000
+isolation:
+  backend: auto
+telemetry:
+  otlpExportEnabled: false
+expandThinkingBlocks: true
+tasks:
+  todoClearDelay: 0
+todo:
+  enabled: false
+  reminders: false
+debug:
+  enabled: false
+ttsr:
+  contextMode: discard
+plan:
+  autosave: true

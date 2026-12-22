@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "marketplaces": [
+    {
+      "name": "dev-zcode-plugins",
+      "sourceType": "local",
+      "sourceUri": "D:\\project\\zcode-plugins",
+      "catalogPath": "C:\\Users\\e-Yunfei.Qian\\.omp\\plugins\\cache\\marketplaces\\dev-zcode-plugins\\marketplace.json",
+      "addedAt": "2026-12-17T09:50:49.844Z",
+      "updatedAt": "2026-12-22T02:27:24.761Z"
+    },
+    {
+      "name": "ponytail",
+      "sourceType": "local",
+      "sourceUri": "C:\\Users\\e-Yunfei.Qian\\.omp\\marketplace-sources\\ponytail",
+      "catalogPath": "C:\\Users\\e-Yunfei.Qian\\.omp\\plugins\\cache\\marketplaces\\ponytail\\marketplace.json",
+      "addedAt": "2026-12-18T06:50:54.036Z",
+      "updatedAt": "2026-12-22T02:02:15.791Z"
+    },
+    {
+      "name": "mattpocock",
+      "sourceType": "local",
+      "sourceUri": "C:\\Users\\e-Yunfei.Qian\\.omp\\marketplace-sources\\mattpocock-skills",
+      "catalogPath": "C:\\Users\\e-Yunfei.Qian\\.omp\\plugins\\cache\\marketplaces\\mattpocock\\marketplace.json",
+      "addedAt": "2026-12-18T06:50:54.311Z",
+      "updatedAt": "2026-12-22T02:02:15.797Z"
+    }
+  ]
+}
