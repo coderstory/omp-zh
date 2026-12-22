@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { ASSET_ROOT, SOURCE_ROOT } from "../scripts/lib/paths";
 import { patchFile } from "../scripts/lib/patch";
-import { patchAutoUpdateDisabled, patchIntentBoilerplate, patchSettingsUi } from "../scripts/patch-target";
+import { patchIntentBoilerplate, patchSettingsUi } from "../scripts/patch-target";
 
 const SCRIPT = path.join(ASSET_ROOT, "scripts/patch-target.ts");
 const count = (text: string, needle: string): number => text.split(needle).length - 1;
@@ -194,73 +194,6 @@ describe("patch-target（显示层补丁）", () => {
 			expect(fromClean).not.toContain("不超过 12 个字");
 			expect(count(fromClean, "使用中文（用户使用中文时）：标签用中文动宾短语")).toBe(1);
 			expect(apply(fromClean)).toBe(fromClean);
-		} finally {
-			fs.rmSync(root, { recursive: true, force: true });
-		}
-	});
-
-	test("自动更新禁用：三入口清空、同文件双函数不互吞、JSDoc 保留、幂等", () => {
-		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-zh-auto-update-"));
-		try {
-			const cliDir = path.join(root, "packages/coding-agent/src/cli");
-			const mktDir = path.join(root, "packages/coding-agent/src/extensibility/plugins");
-			fs.mkdirSync(cliDir, { recursive: true });
-			fs.mkdirSync(mktDir, { recursive: true });
-			const cliFile = path.join(cliDir, "auto-update.ts");
-			const mktFile = path.join(mktDir, "marketplace-auto-update.ts");
-			const cliSrc = [
-				"import * as fs from \"node:fs/promises\";",
-				"",
-				"/** Launch side doc. */",
-				"export async function runAutoUpdate(check: Promise<string | undefined>, sinks: AutoUpdateSinks): Promise<void> {",
-				"\tconst file = statePath();",
-				"\tawait follow(file, sinks);",
-				"}",
-				"",
-				"/** Follow doc kept. */",
-				"async function follow(file: string): Promise<void> {",
-				"\tawait Bun.sleep(1);",
-				"}",
-				"",
-				"/** Worker doc. */",
-				"export async function runAutoUpdateWorker(): Promise<never> {",
-				"\tconst lock = tryAcquireFileLock(statePath());",
-				"\treturn finish(await settle());",
-				"}",
-				"",
-			].join("\n");
-			const mktSrc = [
-				"export function scheduleMarketplaceAutoUpdate(options: MarketplaceAutoUpdateOptions): void {",
-				"\tif (options.autoUpdate === \"off\") {",
-				"\t\treturn;",
-				"\t}",
-				"\tvoid runMarketplaceAutoUpdate(options);",
-				"}",
-				"",
-				"async function runMarketplaceAutoUpdate(options: MarketplaceAutoUpdateOptions): Promise<void> {",
-				"\tawait upgrade();",
-				"}",
-				"",
-			].join("\n");
-			fs.writeFileSync(cliFile, cliSrc);
-			fs.writeFileSync(mktFile, mktSrc);
-			patchAutoUpdateDisabled(root);
-			const cli = fs.readFileSync(cliFile, "utf8");
-			const mkt = fs.readFileSync(mktFile, "utf8");
-			const marker = "// omp-zh：自动更新已在补丁层禁用";
-			expect(count(cli, marker)).toBe(2);
-			expect(cli).toContain(`runAutoUpdate(check: Promise<string | undefined>, sinks: AutoUpdateSinks): Promise<void> {\n\t${marker}\n\tvoid check;\n\tvoid sinks;\n}`);
-			expect(cli).toContain(`runAutoUpdateWorker(): Promise<never> {\n\t${marker}\n\tprocess.exit(0);\n}`);
-			expect(cli).not.toContain("await follow(file, sinks);");
-			expect(cli).not.toContain("tryAcquireFileLock");
-			expect(cli).toContain("/** Follow doc kept. */");
-			expect(cli).toContain("async function follow(file: string): Promise<void> {");
-			expect(mkt).toContain(`scheduleMarketplaceAutoUpdate(options: MarketplaceAutoUpdateOptions): void {\n\t${marker}\n\tvoid options;\n}`);
-			expect(mkt).not.toContain("void runMarketplaceAutoUpdate(options);");
-			expect(mkt).toContain("async function runMarketplaceAutoUpdate(options: MarketplaceAutoUpdateOptions): Promise<void> {");
-			patchAutoUpdateDisabled(root);
-			expect(fs.readFileSync(cliFile, "utf8")).toBe(cli);
-			expect(fs.readFileSync(mktFile, "utf8")).toBe(mkt);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
