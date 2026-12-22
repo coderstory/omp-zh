@@ -86,7 +86,7 @@ export function patchSettingsUi(root: string = SOURCE_ROOT): void {
  */
 const THINKING_FILTER_CODE = String.raw`// omp-zh：过滤思考块开头的固定套话（仅显示层，不改会话内容）
 const META_INTENT_RE =
-	/(?:理解|理清|厘清|弄清|了解|明确|确认|梳理|把握|掌握)(?:一下)?(?:用户的?|用户)?(?:真实|实际)?(?:目标|需求|诉求|意图|要求|已有信息|现有信息|已知信息|信息|背景|输入)/;
+	/(?:理解|理清|厘清|弄清|了解|明确|确认|梳理|把握|掌握)(?:一下)?(?:用户的?|用户)?(?:真实|实际|当前|核心|更新)?(?:目标|目的|需求|诉求|意图|要求|已有信息|现有信息|已知信息|已确认信息|信息|背景|输入)/;
 const META_CAUTION_RE =
 	/(?:不|别|勿|避免|不要|无需|切忌|禁止|莫|无依据|没有依据)[^，,。；;！？\n]{0,12}?(?:假设|臆测|臆断|猜测|推测|预设|仓促|急于|急着|着急|匆忙|盲目|草率|随意|下结论|作答|回答|回应|结论|判断)/;
 // 含实质内容（动作/文件/代码/标识符）的子句一律保留，避免把整块思考滤空或丢掉进度。
@@ -96,9 +96,10 @@ const META_SUBSTANCE_RE =
 function isMetaBoilerplateClause(raw: string): boolean {
 	const clause = raw.replace(/^[\s，,；;。.!?！？、：:【】\[\]"'“”‘’]+|[\s，,；;。.!?！？、：:【】\[\]"'“”‘’]+$/g, "");
 	if (!clause) return true;
+	// 元话术宾语（更新目标/真实目的等）先于实质词判定：「更新」既是套话定语也是实质动词，
+	// 只有整句就是「理解/明确…目标/信息」时才算套话，带其他实质内容仍走 SUBSTANCE 保留。
+	if (META_INTENT_RE.test(clause) && !META_SUBSTANCE_RE.test(clause.replace(META_INTENT_RE, ""))) return true;
 	if (META_SUBSTANCE_RE.test(clause)) return false;
-	// "理解/明确/确认 用户的目标/需求/意图/已有信息"（含省略"用户"的"先明确目标"）
-	if (META_INTENT_RE.test(clause)) return true;
 	// 自我叮嘱式套话："不假设"、"不臆测、不急着下结论"、"不要随意假设"、"避免臆测"
 	if (META_CAUTION_RE.test(clause)) return true;
 	// 英文同类套话
@@ -183,10 +184,33 @@ export function stripThinkingBoilerplate(text: string): string {
 	return started ? out.join("\n") : "";
 }`;
 
+/** 过滤代码内容指纹：代码变更后 appliedMarker 随之变化，旧版补丁不再被整文件标记吞掉。 */
+const FILTER_VERSION = Bun.hash(THINKING_FILTER_CODE).toString(16).slice(0, 8);
+const FILTER_MARKER = `// omp-zh-thinking-filter:${FILTER_VERSION}`;
+/** 旧版过滤块整段匹配（无当前指纹即视为旧版）：从首行注释到 stripThinkingBoilerplate 函数收尾。
+ * oxfmt 把中文写成字面 `\uXXXX` 转义文本（非真实字符），故冒号锚点同时接受两种形态。 */
+const OLD_FILTER_BLOCK_RE =
+	/\/\/ omp-zh(?:\\uFF1A|：)[^\n]*\n[\s\S]*?\n\treturn started \? out\.join\("\\n"\) : "";\n\}\n\n/;
+
+/** 目标文件带旧版过滤块时先剥掉（连同紧随的空行与函数体内的接线行），使锚点回到干净上游态。 */
+function stripOldFilterBlock(file: string): boolean {
+	const text = fs.readFileSync(file, "utf8");
+	if (text.includes(FILTER_MARKER)) return false;
+	// 接线行独立于块判定：半残态（块已被剥、接线行还在）也要能复原
+	let out = text
+		.replace(OLD_FILTER_BLOCK_RE, "")
+		.replace("\ttext = stripThinkingBoilerplate(text);\n", "")
+		.replace("\tintent = stripThinkingBoilerplate(intent) || intent;\n", "");
+	if (out === text) return false;
+	writeAtomicSync(file, out);
+	return true;
+}
+
 function patchThinkingBoilerplate(): void {
 	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/session/transcript/thinking-display.ts");
 	const anchor = "export function formatThinkingForDisplay(text: string, proseOnly: boolean): string {\n\tif (!text) return text;";
-	const replacement = `${THINKING_FILTER_CODE}\n\n${anchor.replace("\tif (!text) return text;", "\ttext = stripThinkingBoilerplate(text);\n\tif (!text) return text;")}`;
+	stripOldFilterBlock(file);
+	const replacement = `${FILTER_MARKER}\n${THINKING_FILTER_CODE}\n\n${anchor.replace("\tif (!text) return text;", "\ttext = stripThinkingBoilerplate(text);\n\tif (!text) return text;")}`;
 	patchFile(
 		file,
 		[
@@ -197,7 +221,7 @@ function patchThinkingBoilerplate(): void {
 			},
 		],
 		{
-			appliedMarker: "stripThinkingBoilerplate",
+			appliedMarker: FILTER_MARKER,
 			missingError: "patch-target: thinking-display.ts 目标文件不存在（上游结构可能变化）",
 			log: () => "patch-target: thinking-display.ts 已接入思考套话过滤",
 		},
@@ -282,6 +306,39 @@ export function patchAutoUpdateDisabled(root: string = SOURCE_ROOT): void {
 	);
 }
 
+/**
+ * intent 标签套话过滤（bug#62）：模型把思考开场白写进工具调用的 i 参数时，
+ * toolIntentLabel 只截冒号前缀、不滤套话，导致每条工具行前置「先理解用户目标…」满屏。
+ * 在 wire 包的 toolIntentLabel（全部显示面的唯一入口）接入与思考块同一套过滤；
+ * 滤空时回退原文（宁显示套话也不显示空标签）。仅显示层，不改会话记录与模型上下文。
+ * root 可注入临时源码根做回归测试，默认用 SOURCE_ROOT。
+ */
+export function patchIntentBoilerplate(root: string = SOURCE_ROOT): void {
+	const file = path.join(root, "packages/wire/src/index.ts");
+	const anchor =
+		"export function toolIntentLabel(intent: string): string {\n\tconst separator = intent.search(/:(?=\\s|$)/);";
+	const filtered = anchor.replace(
+		"export function toolIntentLabel(intent: string): string {",
+		"export function toolIntentLabel(intent: string): string {\n\tintent = stripThinkingBoilerplate(intent) || intent;",
+	);
+	stripOldFilterBlock(file);
+	patchFile(
+		file,
+		[
+			{
+				from: anchor,
+				to: `${FILTER_MARKER}\n${THINKING_FILTER_CODE}\n\n${filtered}`,
+				error: "patch-target: wire index.ts toolIntentLabel 锚点未找到（上游结构可能变化）",
+			},
+		],
+		{
+			appliedMarker: FILTER_MARKER,
+			missingError: "patch-target: wire index.ts 目标文件不存在（上游结构可能变化）",
+			log: () => "patch-target: wire index.ts intent 标签已接入套话过滤",
+		},
+	);
+}
+
 /** 对 target 源码打补丁（幂等）。 */
 export function applyTargetPatches(): void {
 	if (!fs.existsSync(SOURCE_ROOT)) {
@@ -292,6 +349,7 @@ export function applyTargetPatches(): void {
 	patchThinkingBoilerplate();
 	patchDynamicDisplay();
 	patchAutoUpdateDisabled();
+	patchIntentBoilerplate();
 }
 
 if (import.meta.main) applyTargetPatches();

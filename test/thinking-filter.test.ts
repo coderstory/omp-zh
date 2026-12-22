@@ -45,4 +45,18 @@ describe("stripThinkingBoilerplate（思考套话过滤）", () => {
 		const text = "读取 scripts/apply.ts 确认替换逻辑。";
 		expect(stripThinkingBoilerplate(text)).toBe(text);
 	});
+
+	test("「目的/已确认信息/更新目标」变体套话被滤掉（bug#62 漏判回归）", () => {
+		expect(stripThinkingBoilerplate("我需要先理解用户的真实目的，并确认现有信息，而不是假设或仓促回应。")).toBe("");
+		expect(stripThinkingBoilerplate("我先明确用户的更新目标和并发适配需求。")).toBe("");
+		expect(stripThinkingBoilerplate("先理清用户目标与已有信息，不主观臆测也不急着下结论。")).toBe("");
+		expect(stripThinkingBoilerplate("我需要先明确用户的真实目的，并确认现有信息，而不是假设或仓促回应。我先理清目标，确认当前任务是修复 CRLF 脚本并采集证据。")).toBe(
+			"确认当前任务是修复 CRLF 脚本并采集证据。",
+		);
+	});
+
+	test("套话宾语带实质动作仍保留（防误杀「更新/确认」双语义）", () => {
+		const text = "明确更新目标后执行 bun run.ts build。";
+		expect(stripThinkingBoilerplate(text)).toBe(text);
+	});
 });

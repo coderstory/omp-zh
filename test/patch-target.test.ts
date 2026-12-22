@@ -9,7 +9,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { ASSET_ROOT, SOURCE_ROOT } from "../scripts/lib/paths";
 import { patchFile } from "../scripts/lib/patch";
-import { patchAutoUpdateDisabled, patchSettingsUi } from "../scripts/patch-target";
+import { patchAutoUpdateDisabled, patchIntentBoilerplate, patchSettingsUi } from "../scripts/patch-target";
 
 const SCRIPT = path.join(ASSET_ROOT, "scripts/patch-target.ts");
 const count = (text: string, needle: string): number => text.split(needle).length - 1;
@@ -261,6 +261,85 @@ describe("patch-target（显示层补丁）", () => {
 			patchAutoUpdateDisabled(root);
 			expect(fs.readFileSync(cliFile, "utf8")).toBe(cli);
 			expect(fs.readFileSync(mktFile, "utf8")).toBe(mkt);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("intent 套话过滤：wire toolIntentLabel 接入、滤空回退原文、幂等（bug#62）", async () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-zh-intent-filter-"));
+		try {
+			const dir = path.join(root, "packages/wire/src");
+			fs.mkdirSync(dir, { recursive: true });
+			const file = path.join(dir, "index.ts");
+			const upstream = [
+				'export const INTENT_FIELD = "i";',
+				"",
+				"export function toolIntentLabel(intent: string): string {",
+				"\tconst separator = intent.search(/:(?=\\s|$)/);",
+				"\treturn separator > 0 ? intent.slice(0, separator).trim() || intent : intent;",
+				"}",
+				"",
+			].join("\n");
+			fs.writeFileSync(file, upstream);
+			patchIntentBoilerplate(root);
+			const patched = fs.readFileSync(file, "utf8");
+			expect(count(patched, "intent = stripThinkingBoilerplate(intent) || intent;")).toBe(1);
+			expect(count(patched, "export function stripThinkingBoilerplate")).toBe(1);
+			expect(patched).toContain("const separator = intent.search(/:(?=\\s|$)/);");
+			patchIntentBoilerplate(root);
+			expect(fs.readFileSync(file, "utf8")).toBe(patched);
+			// 隔离执行补丁后的函数：套话前缀被滤掉、实质标签保留、纯套话回退原文
+			const modPath = path.join(root, "intent-mod.ts");
+			fs.writeFileSync(modPath, patched);
+			// 模块路径运行时生成（临时目录隔离执行补丁产物），静态 import 无法指向该文件。
+			const mod = (await import(modPath)) as { toolIntentLabel: (s: string) => string };
+			expect(mod.toolIntentLabel("先理解用户目标与已有信息，不臆测。Reading model settings")).toBe("Reading model settings");
+			expect(mod.toolIntentLabel("Reading model settings")).toBe("Reading model settings");
+			expect(mod.toolIntentLabel("读取模型设置: 详情")).toBe("读取模型设置");
+			const pure = "我需要先理解用户的目标和已有信息，不假设也不仓促回答。";
+			expect(mod.toolIntentLabel(pure)).toBe(pure);
+		} finally {
+			fs.rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("过滤代码升级：旧版块（含 oxfmt \\uXXXX 转义态）被剥掉重打为当前版，幂等", () => {
+		const root = fs.mkdtempSync(path.join(os.tmpdir(), "omp-zh-filter-upgrade-"));
+		try {
+			const dir = path.join(root, "packages/wire/src");
+			fs.mkdirSync(dir, { recursive: true });
+			const file = path.join(dir, "index.ts");
+			const upstream = [
+				'export const INTENT_FIELD = "i";',
+				"",
+				"export function toolIntentLabel(intent: string): string {",
+				"\tconst separator = intent.search(/:(?=\\s|$)/);",
+				"\treturn separator > 0 ? intent.slice(0, separator).trim() || intent : intent;",
+				"}",
+				"",
+			].join("\n");
+			// 旧版已应用态：无版本指纹的过滤块 + 已接线的 toolIntentLabel；中文首行注释模拟 oxfmt 转义
+			const oldBlock = [
+				"// omp-zh\\uFF1A\\u8FC7\\u6EE4\\u601D\\u8003\\u5757 (old version)",
+				"const META_INTENT_RE = /old/;",
+				"export function stripThinkingBoilerplate(text: string): string {",
+				'\treturn started ? out.join("\\n") : "";',
+				"}",
+			].join("\n");
+			const oldPatched = upstream.replace(
+				"export function toolIntentLabel(intent: string): string {",
+				`${oldBlock}\n\nexport function toolIntentLabel(intent: string): string {\n\tintent = stripThinkingBoilerplate(intent) || intent;`,
+			);
+			fs.writeFileSync(file, oldPatched);
+			patchIntentBoilerplate(root);
+			const upgraded = fs.readFileSync(file, "utf8");
+			expect(count(upgraded, "export function stripThinkingBoilerplate")).toBe(1);
+			expect(upgraded).toContain("// omp-zh-thinking-filter:");
+			expect(upgraded).not.toContain("(old version)");
+			expect(count(upgraded, "intent = stripThinkingBoilerplate(intent) || intent;")).toBe(1);
+			patchIntentBoilerplate(root);
+			expect(fs.readFileSync(file, "utf8")).toBe(upgraded);
 		} finally {
 			fs.rmSync(root, { recursive: true, force: true });
 		}
