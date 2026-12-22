@@ -389,5 +389,32 @@
 				"to": "draft.text === \"[Image]\""
 			}
 		]
+	},
+	{
+		"file": "packages/coding-agent/src/ui/styles/welcome/welcome.ts",
+		"rules": [
+			{
+				"from": "\tconst version = theme.style(\"dim\", `v${look.version}`);",
+				"to": "\tconst version = theme.style(\"dim\", `v${look.version} 吉利定制版`);"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/ui/setup/splash.tsx",
+		"rules": [
+			{
+				"from": "\t\t\t\t\t\tspans={[{ s: \"dim mono\", t: `v${props.version}` }]}",
+				"to": "\t\t\t\t\t\tspans={[{ s: \"dim mono\", t: `v${props.version} 吉利定制版` }]}"
+			}
+		]
+	},
+	{
+		"file": "packages/coding-agent/src/ui/welcome/welcome.tsx",
+		"rules": [
+			{
+				"from": "\t\t\t\t\t\t\tconst version: TspSpan = { t: `v${props.version()}`, s: \"dim mono\" };",
+				"to": "\t\t\t\t\t\t\tconst version: TspSpan = { t: `v${props.version()} 吉利定制版`, s: \"dim mono\" };"
+			}
+		]
 	}
 ]
