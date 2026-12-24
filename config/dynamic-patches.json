@@ -386,7 +386,7 @@
 		"rules": [
 			{
 				"from": "\tconst version = theme.style(\"dim\", `v${look.version}`);",
-				"to": "\tconst version = theme.style(\"dim\", `v${look.version} 吉利定制版`);"
+				"to": "\tconst version = theme.style(\"dim\", `v${look.version} Geely-2027-Pro-Max-Plus-Ultra Version`);"
 			}
 		]
 	},
@@ -395,7 +395,7 @@
 		"rules": [
 			{
 				"from": "\t\t\t\t\t\tspans={[{ s: \"dim mono\", t: `v${props.version}` }]}",
-				"to": "\t\t\t\t\t\tspans={[{ s: \"dim mono\", t: `v${props.version} 吉利定制版` }]}"
+				"to": "\t\t\t\t\t\tspans={[{ s: \"dim mono\", t: `v${props.version} Geely-2027-Pro-Max-Plus-Ultra Version` }]}"
 			}
 		]
 	},
@@ -404,7 +404,7 @@
 		"rules": [
 			{
 				"from": "\t\t\t\t\t\t\tconst version: TspSpan = { t: `v${props.version()}`, s: \"dim mono\" };",
-				"to": "\t\t\t\t\t\t\tconst version: TspSpan = { t: `v${props.version()} 吉利定制版`, s: \"dim mono\" };"
+				"to": "\t\t\t\t\t\t\tconst version: TspSpan = {\n\t\t\t\t\t\t\t\tt: `v${props.version()} Geely-2027-Pro-Max-Plus-Ultra Version`,\n\t\t\t\t\t\t\t\ts: \"dim mono\",\n\t\t\t\t\t\t\t};"
 			}
 		]
 	}
