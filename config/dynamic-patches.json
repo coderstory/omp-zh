@@ -46,15 +46,6 @@
 		]
 	},
 	{
-		"file": "packages/coding-agent/src/tools/eval.ts",
-		"rules": [
-			{
-				"from": "describe(\"Short transcript label.\")",
-				"to": "describe(\"简短记录标签：用用户所用的语言，中文会话用中文。\")"
-			}
-		]
-	},
-	{
 		"file": "packages/agent/src/agent-loop.ts",
 		"rules": [
 			{
