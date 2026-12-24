@@ -59,5 +59,10 @@
 	"Defaults": "默认值",
 	"macOS appearance observer failed": "macOS 外观观察器失败",
 	"macOS appearance watcher unavailable": "macOS 外观监视器不可用",
-	"macOS appearance watcher stop failed": "macOS 外观监视器停止失败"
+	"macOS appearance watcher stop failed": "macOS 外观监视器停止失败",
+	"Hold Latest Aside": "固定最新旁注",
+	"Keep the latest aside (Steering Target: aside) at the bottom of the transcript until you fold it, a newer one comes or the agent replies; off keeps every aside where you sent its message": "把最新的旁注（转向目标：aside）固定在对话记录底部，直到你折叠它、有更新的旁注或智能体回复；关闭则每条旁注留在你发送消息的位置",
+	"Enter again to steer": "再按回车以引导",
+	"Retry steer": "重试引导",
+	"Follow up in this thread": "在此对话中追问"
 }
