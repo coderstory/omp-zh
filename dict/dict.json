@@ -11946,7 +11946,20 @@
 		"Keep the latest aside (Steering Target: aside) at the bottom of the transcript until you fold it, a newer one comes or the agent replies; off keeps every aside where you sent its message": "把最新的旁注（转向目标：aside）固定在对话记录底部，直到你折叠它、有更新的旁注或智能体回复；关闭则每条旁注留在你发送消息的位置",
 		"Enter again to steer": "再按回车以引导",
 		"Retry steer": "重试引导",
-		"Follow up in this thread": "在此对话中追问"
+		"Follow up in this thread": "在此对话中追问",
+		"Login expiry check could not reload credentials": "登录过期检查无法重新加载凭据",
+		"Return to the primary model after its suppression window ends, or once its usage recovers after a usage fallback": "主模型的抑制窗口结束后返回主模型，或在用量回退后其用量恢复时返回主模型",
+		"Reload queued; it runs once the agent yields.": "重新加载已排队；智能体让出后即运行。",
+		"Reload failed: ": "重新加载失败：",
+		"Reloaded. Tool changes apply with the next request; the rest is held for the warm prompt cache until `/reload`.": "已重新加载。工具变更随下一个请求生效；其余暂存以保持提示词热缓存，直到 `/reload`。",
+		"Reloaded. Tool changes follow the cached prompt, so the cache is kept.": "已重新加载。工具变更跟随已缓存的提示词，因此缓存得以保留。",
+		"Reloaded. Changes apply with the next request.": "已重新加载。更改随下一个请求生效。",
+		"Reloaded. The next request rewrites the cached prompt (one cache break).": "已重新加载。下一个请求会重写已缓存的提示词（一次提示词缓存失效）。",
+		"Failed to load, so any previous version stays in use (details in the log): ": "加载失败，因此先前的版本仍在使用（详见日志）：",
+		"Reload extensions and everything that reaches the context (prompt files, rules, skills, agents, commands, MCP) and apply it now; may break the prompt cache once": "重新加载扩展和所有进入上下文的内容（提示词文件、规则、技能、智能体、命令、MCP）并立即应用；可能破坏一次提示词缓存",
+		"Reload extensions and context sources and apply them now (`keep` keeps the prompt cache)": "重新加载扩展和上下文来源并立即应用（`keep` 保留提示词缓存）",
+		"Reload without breaking the prompt cache; tools update now where possible, the rest at the next prompt refresh": "重新加载而不破坏提示词缓存；工具尽可能立即更新，其余在下次提示词刷新时更新",
+		"▣ SVG figure": "▣ SVG 图形"
 	},
 	"overrides": {
 		"packages/coding-agent/src/modes/settings.ts::Prompt": "重发提示词",
