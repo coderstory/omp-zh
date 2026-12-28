@@ -12324,8 +12324,6 @@
 		"packages/coding-agent/test/cli/ttsr-cli.test.ts::No rule matches found": "未找到规则匹配",
 		"packages/coding-agent/test/cli/ttsr-cli.test.ts::1 matches across 1 files": "1 处匹配，分布于 1 个文件",
 		"packages/coding-agent/test/cli/ttsr-cli.test.ts::rerun with --verbose": "使用 --verbose 重新运行",
-		"packages/coding-agent/src/cli/ttsr-cli.ts::从 ' 推断 --source text": "从 '",
-		"packages/coding-agent/src/cli/ttsr-cli.ts::'（不在源文件扩展名集合中）；请传入 --source tool --tool edit 以评估工具作用域规则": "' 推断 --source text（不在源文件扩展名集合中）；请传入 --source tool --tool edit 以评估工具作用域规则",
 		"packages/utils/test/cli-help.test.ts::Missing required argument: models": "缺少必填参数：models",
 		"packages/coding-agent/test/config/models-config-validation.test.ts::Provider custom: \"apiKey\" is required when defining custom models unless auth is \"none\" or \"oauth\".": "提供商 custom：除非 auth 为 \"none\" 或 \"oauth\"，否则定义自定义模型时必须提供 \"apiKey\"。",
 		"packages/coding-agent/test/config/models-config-validation.test.ts::gpt-image-2: kind \"tts\" does not match api \"openai-responses\"": "gpt-image-2：kind \"tts\" 与 api \"openai-responses\" 不匹配",

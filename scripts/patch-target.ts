@@ -5,7 +5,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { ASSET_ROOT, SOURCE_ROOT } from "./extract";
-import { writeAtomicSync } from "./lib/fsx";
 import { patchFile } from "./lib/patch";
 import { loadSettingsGroups } from "./lib/lexicon";
 
@@ -187,29 +186,10 @@ export function stripThinkingBoilerplate(text: string): string {
 /** 过滤代码内容指纹：代码变更后 appliedMarker 随之变化，旧版补丁不再被整文件标记吞掉。 */
 const FILTER_VERSION = Bun.hash(THINKING_FILTER_CODE).toString(16).slice(0, 8);
 const FILTER_MARKER = `// omp-zh-thinking-filter:${FILTER_VERSION}`;
-/** 旧版过滤块整段匹配（无当前指纹即视为旧版）：从首行注释到 stripThinkingBoilerplate 函数收尾。
- * oxfmt 把中文写成字面 `\uXXXX` 转义文本（非真实字符），故冒号锚点同时接受两种形态。 */
-const OLD_FILTER_BLOCK_RE =
-	/\/\/ omp-zh(?:\\uFF1A|：)[^\n]*\n[\s\S]*?\n\treturn started \? out\.join\("\\n"\) : "";\n\}\n\n/;
-
-/** 目标文件带旧版过滤块时先剥掉（连同紧随的空行与函数体内的接线行），使锚点回到干净上游态。 */
-function stripOldFilterBlock(file: string): boolean {
-	const text = fs.readFileSync(file, "utf8");
-	if (text.includes(FILTER_MARKER)) return false;
-	// 接线行独立于块判定：半残态（块已被剥、接线行还在）也要能复原
-	let out = text
-		.replace(OLD_FILTER_BLOCK_RE, "")
-		.replace("\ttext = stripThinkingBoilerplate(text);\n", "")
-		.replace("\tintent = stripThinkingBoilerplate(intent) || intent;\n", "");
-	if (out === text) return false;
-	writeAtomicSync(file, out);
-	return true;
-}
 
 function patchThinkingBoilerplate(): void {
 	const file = path.join(SOURCE_ROOT, "packages/coding-agent/src/session/transcript/thinking-display.ts");
 	const anchor = "export function formatThinkingForDisplay(text: string, proseOnly: boolean): string {\n\tif (!text) return text;";
-	stripOldFilterBlock(file);
 	const replacement = `${FILTER_MARKER}\n${THINKING_FILTER_CODE}\n\n${anchor.replace("\tif (!text) return text;", "\ttext = stripThinkingBoilerplate(text);\n\tif (!text) return text;")}`;
 	patchFile(
 		file,
@@ -231,7 +211,6 @@ function patchThinkingBoilerplate(): void {
 interface DynamicRule {
 	readonly from: string;
 	readonly to: string;
-	readonly optional?: boolean;
 }
 
 function patchDynamicDisplay(): void {
@@ -246,7 +225,6 @@ function patchDynamicDisplay(): void {
 			group.rules.map(rule => ({
 				from: rule.from,
 				to: rule.to,
-				optional: rule.optional,
 				error: `patch-target: 动态补丁锚点未找到（上游变更，或 to 已被 oxfmt 重排导致幂等判定失效）：${group.file} :: ${rule.from.slice(0, 80)}`,
 			})),
 			{
@@ -272,7 +250,6 @@ export function patchIntentBoilerplate(root: string = SOURCE_ROOT): void {
 		"export function toolIntentLabel(intent: string): string {",
 		"export function toolIntentLabel(intent: string): string {\n\tintent = stripThinkingBoilerplate(intent) || intent;",
 	);
-	stripOldFilterBlock(file);
 	patchFile(
 		file,
 		[
