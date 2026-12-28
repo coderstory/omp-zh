@@ -10,10 +10,22 @@ description: omp-zh 适配上游 oh-my-pi 新版本：拉取源码、增量 comm
 
 ## 流程
 
-1. **拉取源码 + 审查报告**：跑 `bun run.ts adapt --proxy http://127.0.0.1:10808`
-   （`CI=true` 时必须显式带代理，否则走直连被重置；产物默认热换安装到 `%LOCALAPPDATA%\omp\omp.exe`，
-   加 `--desktop` 改为只复制 exe 到桌面）。
+**强制顺序**：同步源码 → **先分析新增 commit** → **直接使用新代码** → 最后汉化、校验、测试、构建、安装。
+commit 分析（主题变更 / 锚点风险 / 新文案面）是同步后的必经步骤，不是门禁停下才触发的补救；
+锚点改造以上游现状为准（直接采用新代码，规则随新文案更新），禁只修报错的那一个锚点、禁抱旧文案等门禁。
+
+1. **拉取源码 + 审查报告**：先探通道再选代理（代理端口会变/会死，勿盲信 10808）：
+   ```bash
+   curl -s -o /dev/null -w '%{http_code}' --max-time 15 --proxy http://127.0.0.1:10808 https://api.github.com
+   curl -s -o /dev/null -w '%{http_code}' --max-time 15 https://api.github.com
+   ```
+   哪个回 200 用哪个：代理通 → `bun run.ts adapt --proxy http://127.0.0.1:10808`；仅直连通 → `--proxy none`。
+   两者都通优先代理（deepen 大批量传输更稳；直连小请求通 ≠ 大传输不被重置）。
+   产物默认热换安装到 `%LOCALAPPDATA%\omp\omp.exe`，加 `--desktop` 改为只复制 exe 到桌面。
    它同步上游 → 打印「距上次同步 N 个提交 + 翻译面变更文件」审查报告 → 合并词典 → 差分新文案队列。
+   - **commit 分析与同步并行，勿等 adapt 停下**：adapt 同步/加深期间（大传输耗时数分钟）即派只读子任务，
+     用 GitHub API `compare/<基线>...main` 取增量提交清单（基线读 `artifacts/last-sync.txt`；compare 上限 250
+     提交，超出用 commits API 分页补齐），产出按主题分组的功能变更摘要。此分析走 API，不依赖 target/ deepen 完成。
    - 队列为零且锚点全通 → 直通跑完（应用→校验→测试→构建+安装），跳到第 6 步汇报。
    - 停在「还有 N 条新文案未翻译」或锚点失配 → 进入第 2 步。
    - 单独安装/复制产物：`bun run.ts install`（热换到运行位）/ `bun run.ts build --desktop`。

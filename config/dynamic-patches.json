@@ -244,8 +244,8 @@
 				"to": "if (arg === \"status\") return `扩展上下文为${current ? \"开启\" : \"关闭\"}。`;"
 			},
 			{
-				"from": "return `Extended context ${enabled ? \"enabled\" : \"disabled\"}.`;",
-				"to": "return `已${enabled ? \"启用\" : \"禁用\"}扩展上下文。`;"
+				"from": "return `Extended context ${enabled ? \"enabled\" : \"disabled\"} for this session.`;",
+				"to": "return `已${enabled ? \"启用\" : \"禁用\"}扩展上下文（本会话）。`;"
 			},
 			{
 				"from": "if (!runtime.ctx.loopModeEnabled) return \"Loop: off\";",
