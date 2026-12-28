@@ -16,6 +16,19 @@ const git = async (cwd: string, ...args: string[]): Promise<string> => {
 	return out.trim();
 };
 
+/** Windows：git 进程退出后杀毒/索引器可能短暂持有临时仓句柄；重试清理，仍锁则不挂测试（临时目录由 OS 清理，断言契约不受影响）。 */
+const rmRepo = (dir: string): void => {
+	for (let i = 0; i < 10; i++) {
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			return;
+		} catch (e) {
+			if ((e as NodeJS.ErrnoException).code !== "EBUSY") throw e;
+			Bun.sleepSync(300);
+		}
+	}
+};
+
 describe("readGitTexts", () => {
 	test("顺序对齐：含换行/空文件/缺失路径混合不错位", async () => {
 		const repo = mkdtempSync(path.join(os.tmpdir(), "git-batch-"));
@@ -42,7 +55,7 @@ describe("readGitTexts", () => {
 			expect(texts).toEqual([multiline, undefined, "", undefined, "no trailing newline"]);
 			expect(await readGitTexts(repo, [])).toEqual([]);
 		} finally {
-			rmSync(repo, { recursive: true, force: true });
+			rmRepo(repo);
 		}
 	});
 
@@ -56,7 +69,7 @@ describe("readGitTexts", () => {
 			const texts = await readGitTexts(repo, ["no-such-ref:a.txt", "HEAD:no-such-file.txt"]);
 			expect(texts).toEqual([undefined, undefined]);
 		} finally {
-			rmSync(repo, { recursive: true, force: true });
+			rmRepo(repo);
 		}
 	});
 
@@ -73,7 +86,7 @@ describe("readGitTexts", () => {
 				else process.env.GIT_CEILING_DIRECTORIES = prev;
 			}
 		} finally {
-			rmSync(dir, { recursive: true, force: true });
+			rmRepo(dir);
 		}
 	});
 });
